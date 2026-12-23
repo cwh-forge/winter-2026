@@ -245,6 +245,61 @@
 
     .tap-hint.visible { opacity: 1; }
 
+    /* 右上角极简音乐开关 */
+    .music-btn {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 0px) + 16px);
+      right: calc(env(safe-area-inset-right, 0px) + 16px);
+      z-index: 30;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1px solid rgba(245, 220, 165, 0.34);
+      background: rgba(10, 18, 38, 0.48);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #f8e2ac;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+      transition: transform 0.18s ease, background 0.2s ease, border-color 0.2s ease, opacity 0.25s ease;
+    }
+
+    .music-btn:hover {
+      background: rgba(20, 34, 66, 0.68);
+      border-color: rgba(252, 230, 178, 0.65);
+    }
+
+    .music-btn:active {
+      transform: scale(0.92);
+    }
+
+    .music-btn svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .music-btn.playing {
+      animation: musicGlow 3.2s ease-in-out infinite;
+    }
+
+    .music-btn.muted {
+      color: rgba(220, 230, 248, 0.52);
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    @keyframes musicGlow {
+      0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 rgba(248, 220, 148, 0); }
+      50%      { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 18px rgba(248, 220, 148, 0.36); }
+    }
+
     @media (max-width: 720px) {
       .finale-bar {
         right: 50%;
@@ -267,6 +322,20 @@
     <canvas id="glCanvas"></canvas>
     <canvas id="fxCanvas"></canvas>
   </div>
+
+  <button class="music-btn muted" id="musicBtn" type="button" aria-label="切换背景音乐" title="切换背景音乐">
+    <svg id="musicIconOn" viewBox="0 0 24 24" style="display:none" aria-hidden="true">
+      <path d="M9 18V5l12-2v13"></path>
+      <circle cx="6" cy="18" r="3"></circle>
+      <circle cx="18" cy="16" r="3"></circle>
+    </svg>
+    <svg id="musicIconOff" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 18V5l12-2v13"></path>
+      <circle cx="6" cy="18" r="3"></circle>
+      <circle cx="18" cy="16" r="3"></circle>
+      <line x1="3" y1="3" x2="21" y2="21"></line>
+    </svg>
+  </button>
 
   <!-- Act 0 开屏界面 -->
   <div class="intro-ui" id="introUi">
@@ -320,6 +389,222 @@
       const starBtn = document.getElementById("starBtn");
       const replayBtn = document.getElementById("replayBtn");
       const tapHint = document.getElementById("tapHint");
+      const musicBtn = document.getElementById("musicBtn");
+      const musicIconOn = document.getElementById("musicIconOn");
+      const musicIconOff = document.getElementById("musicIconOff");
+
+      // ============================================================
+      // 纯代码空灵八音盒《Silent Night》无缝循环引擎（Web Audio API）
+      // 零外部文件 · 零版权风险 · 微信/iOS 点击「拆开礼物」百分百自动响起
+      // ============================================================
+      const NOTE_HZ = {
+        C3:130.81, D3:146.83, E3:164.81, F3:174.61, G3:196.00, A3:220.00, B3:246.94,
+        C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392.00, A4:440.00, B4:493.88,
+        C5:523.25, D5:587.33, E5:659.25, F5:698.46, G5:783.99, A5:880.00, B5:987.77,
+        C6:1046.50
+      };
+
+      // 《Silent Night》6/8拍温柔八音盒编曲：[音高, 起始拍, 时值(拍), 力度]
+      const MELODY = [
+        // Silent night, holy night
+        ["G4",0,1.5,0.92],["A4",1.5,0.5,0.78],["G4",2,1,0.84],["E4",3,3,0.88],
+        ["G4",6,1.5,0.92],["A4",7.5,0.5,0.78],["G4",8,1,0.84],["E4",9,3,0.88],
+        // All is calm, all is bright
+        ["D5",12,2,0.95],["D5",14,1,0.82],["B4",15,3,0.90],
+        ["C5",18,2,0.95],["C5",20,1,0.80],["G4",21,3,0.86],
+        // Round yon virgin, mother and child
+        ["A4",24,2,0.92],["A4",26,1,0.80],["C5",27,1.5,0.92],["B4",28.5,0.5,0.78],["A4",29,1,0.82],
+        ["G4",30,1.5,0.88],["A4",31.5,0.5,0.76],["G4",32,1,0.80],["E4",33,3,0.85],
+        // Holy infant so tender and mild
+        ["A4",36,2,0.92],["A4",38,1,0.80],["C5",39,1.5,0.92],["B4",40.5,0.5,0.78],["A4",41,1,0.82],
+        ["G4",42,1.5,0.88],["A4",43.5,0.5,0.76],["G4",44,1,0.80],["E4",45,3,0.85],
+        // Sleep in heavenly peace
+        ["D5",48,2,0.98],["D5",50,1,0.85],["F5",51,1.5,0.96],["D5",52.5,0.5,0.80],["B4",53,1,0.84],
+        ["C5",54,3,0.98],["E5",57,3,0.96],
+        // Sleep in heavenly peace (收尾渐柔)
+        ["C5",60,1.5,0.90],["G4",61.5,0.5,0.75],["E4",62,1,0.78],
+        ["G4",63,1.5,0.86],["F4",64.5,0.5,0.74],["D4",65,1,0.76],["C4",66,5.2,0.88]
+      ];
+
+      // 柔和左手琶音伴奏和弦（每小节 3 拍或 6 拍）
+      const CHORDS = [
+        [0,  ["C3","G3","C4","E4"]], [3,  ["C3","G3","E4"]],
+        [6,  ["C3","G3","C4","E4"]], [9,  ["C3","G3","E4"]],
+        [12, ["G3","B3","F4"]],      [15, ["G3","B3","D4"]],
+        [18, ["C3","G3","C4","E4"]], [21, ["C3","G3","E4"]],
+        [24, ["F3","C4","F4"]],      [27, ["F3","C4","F4"]],
+        [30, ["C3","G3","E4"]],      [33, ["C3","G3","E4"]],
+        [36, ["F3","C4","F4"]],      [39, ["F3","C4","F4"]],
+        [42, ["C3","G3","E4"]],      [45, ["C3","G3","E4"]],
+        [48, ["G3","B3","F4"]],      [51, ["G3","B3","F4"]],
+        [54, ["C3","G3","E4"]],      [57, ["A3","E4","C5"]],
+        [60, ["C3","G3","E4"]],      [63, ["G3","D4","F4"]],
+        [66, ["C3","G3","C4","E4","G4"]]
+      ];
+
+      const BEAT_SEC = 0.50; // 温柔舒缓的 120 细分拍 (~60s / 2 小节呼吸感)
+      const LOOP_BEATS = 72; // 完整一轮 36 秒无缝循环
+
+      let audioCtx = null;
+      let masterGain = null;
+      let reverbNode = null;
+      let dryGain = null;
+      let wetGain = null;
+      let musicPlaying = false;
+      let musicStarted = false;
+      let loopTimer = null;
+      let nextLoopTime = 0;
+
+      function updateMusicUI() {
+        musicBtn.classList.toggle("playing", musicPlaying);
+        musicBtn.classList.toggle("muted", !musicPlaying);
+        musicIconOn.style.display = musicPlaying ? "block" : "none";
+        musicIconOff.style.display = musicPlaying ? "none" : "block";
+      }
+
+      function createImpulse(ctx, seconds = 2.6, decay = 2.4) {
+        const len = Math.floor(ctx.sampleRate * seconds);
+        const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) {
+          const d = buf.getChannelData(ch);
+          for (let i = 0; i < len; i++) {
+            d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+          }
+        }
+        return buf;
+      }
+
+      function initAudio() {
+        if (audioCtx) return;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.30;
+
+        const lp = audioCtx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 3400;
+
+        reverbNode = audioCtx.createConvolver();
+        reverbNode.buffer = createImpulse(audioCtx, 2.8, 2.5);
+
+        dryGain = audioCtx.createGain();
+        dryGain.gain.value = 0.72;
+        wetGain = audioCtx.createGain();
+        wetGain.gain.value = 0.42;
+
+        masterGain.connect(lp);
+        lp.connect(dryGain);
+        lp.connect(reverbNode);
+        reverbNode.connect(wetGain);
+        dryGain.connect(audioCtx.destination);
+        wetGain.connect(audioCtx.destination);
+      }
+
+      function playBoxNote(freq, startTime, durSec, vel, isArp) {
+        if (!audioCtx || !masterGain || !freq) return;
+        const osc1 = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        const g1 = audioCtx.createGain();
+        const g2 = audioCtx.createGain();
+
+        osc1.type = "sine";
+        osc1.frequency.setValueAtTime(freq, startTime);
+        // 细微八音盒钢片金属泛音（轻盈晶莹不刺耳）
+        osc2.type = isArp ? "triangle" : "sine";
+        osc2.frequency.setValueAtTime(freq * (isArp ? 2.0 : 3.0), startTime);
+
+        const peak = vel * (isArp ? 0.14 : 0.34);
+        const rel = isArp ? Math.max(1.4, durSec * 1.4) : Math.max(1.8, durSec * 1.6);
+
+        g1.gain.setValueAtTime(0.0001, startTime);
+        g1.gain.linearRampToValueAtTime(peak, startTime + 0.014);
+        g1.gain.exponentialRampToValueAtTime(0.0001, startTime + rel);
+
+        g2.gain.setValueAtTime(0.0001, startTime);
+        g2.gain.linearRampToValueAtTime(peak * (isArp ? 0.18 : 0.22), startTime + 0.008);
+        g2.gain.exponentialRampToValueAtTime(0.0001, startTime + (isArp ? 0.5 : 0.42));
+
+        osc1.connect(g1);
+        osc2.connect(g2);
+        g1.connect(masterGain);
+        g2.connect(masterGain);
+
+        osc1.start(startTime);
+        osc2.start(startTime);
+        osc1.stop(startTime + rel + 0.08);
+        osc2.stop(startTime + 0.7);
+      }
+
+      function scheduleLoop() {
+        if (!musicPlaying || !audioCtx) return;
+        const now = audioCtx.currentTime;
+        if (nextLoopTime < now + 0.05) nextLoopTime = now + 0.08;
+
+        const base = nextLoopTime;
+        for (const [name, beat, dur, vel] of MELODY) {
+          playBoxNote(NOTE_HZ[name], base + beat * BEAT_SEC, dur * BEAT_SEC, vel, false);
+        }
+        for (const [beat, notes] of CHORDS) {
+          notes.forEach((n, idx) => {
+            playBoxNote(NOTE_HZ[n], base + (beat + idx * 0.42) * BEAT_SEC, 2.2 * BEAT_SEC, 0.72, true);
+          });
+        }
+
+        nextLoopTime = base + LOOP_BEATS * BEAT_SEC;
+        const waitMs = Math.max(200, (nextLoopTime - audioCtx.currentTime - 1.0) * 1000);
+        loopTimer = setTimeout(scheduleLoop, waitMs);
+      }
+
+      function startMusic() {
+        initAudio();
+        if (!audioCtx) return;
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        if (musicPlaying) return;
+        musicPlaying = true;
+        musicStarted = true;
+        if (masterGain) {
+          masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+          masterGain.gain.setTargetAtTime(0.30, audioCtx.currentTime, 0.08);
+        }
+        nextLoopTime = audioCtx.currentTime + 0.06;
+        if (loopTimer) clearTimeout(loopTimer);
+        scheduleLoop();
+        updateMusicUI();
+      }
+
+      function stopMusic() {
+        musicPlaying = false;
+        if (loopTimer) {
+          clearTimeout(loopTimer);
+          loopTimer = null;
+        }
+        if (audioCtx && masterGain) {
+          masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+          masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+        }
+        updateMusicUI();
+      }
+
+      musicBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (musicPlaying) stopMusic();
+        else startMusic();
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (!audioCtx || !musicStarted) return;
+        if (document.hidden && musicPlaying) {
+          if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+          audioCtx.suspend();
+        } else if (!document.hidden && musicPlaying) {
+          audioCtx.resume().then(() => {
+            nextLoopTime = audioCtx.currentTime + 0.12;
+            scheduleLoop();
+          });
+        }
+      });
 
       const fx = fxCanvas.getContext("2d");
 
@@ -1376,6 +1661,7 @@
       let lastPx = 0, lastPy = 0, downPx = 0, downPy = 0, downMs = 0;
 
       function startExperience() {
+        startMusic();
         phase = "playing";
         playStartMs = performance.now();
         nextAutoFw = 7.3;
