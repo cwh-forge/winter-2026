@@ -323,6 +323,8 @@
     <canvas id="fxCanvas"></canvas>
   </div>
 
+  <audio id="bgm" loop playsinline preload="auto" style="display:none"></audio>
+
   <button class="music-btn playing" id="musicBtn" type="button" aria-label="切换背景音乐" title="切换背景音乐">
     <svg id="musicIconOn" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M9 18V5l12-2v13"></path>
@@ -389,73 +391,295 @@
       const starBtn = document.getElementById("starBtn");
       const replayBtn = document.getElementById("replayBtn");
       const tapHint = document.getElementById("tapHint");
+      const bgmEl = document.getElementById("bgm");
       const musicBtn = document.getElementById("musicBtn");
       const musicIconOn = document.getElementById("musicIconOn");
       const musicIconOff = document.getElementById("musicIconOff");
 
       // ============================================================
-      // 纯代码空灵八音盒《Silent Night》无缝循环引擎（Web Audio API）
-      // 零外部文件 · 零版权风险 · 微信/iOS 点击「拆开礼物」百分百自动响起
+      // 圣诞特色八音盒 BGM + 电影级交互音效引擎（全内存 16-bit WAV -> 原生 <audio>）
+      // 1. BGM：《We Wish You a Merry Christmas》+《Jingle Bells》晶莹八音盒无缝循环
+      // 2. SFX：拆礼物星河绽放 / 圣诞树螺旋织树风铃 / 树顶圣诞星点亮 / 柳枝烟花爆裂 / 巨型星芒变形
+      // 优点：无视 iPhone 静音键 · 零外链零版权 · 静音开关一键同步控制 BGM 与全部音效
       // ============================================================
       const NOTE_HZ = {
-        C3:130.81, D3:146.83, E3:164.81, F3:174.61, G3:196.00, A3:220.00, B3:246.94,
-        C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392.00, A4:440.00, B4:493.88,
-        C5:523.25, D5:587.33, E5:659.25, F5:698.46, G5:783.99, A5:880.00, B5:987.77,
-        C6:1046.50
+        C4:261.63, D4:293.66, E4:329.63, F4:349.23, Fs4:369.99, G4:392.00, A4:440.00, B4:493.88,
+        C5:523.25, D5:587.33, E5:659.25, F5:698.46, Fs5:739.99, G5:783.99, A5:880.00, B5:987.77,
+        C6:1046.50, D6:1174.66, E6:1318.51, F6:1396.91, G6:1567.98, A6:1760.00, B6:1975.53,
+        C7:2093.00
       };
 
-      // 《Silent Night》6/8拍温柔八音盒编曲：[音高, 起始拍, 时值(拍), 力度]
+      // 《We Wish You a Merry Christmas》(0~24拍) + 《Jingle Bells》(24~56拍) 高音清脆八音盒串烧
       const MELODY = [
-        // Silent night, holy night
-        ["G4",0,1.5,0.92],["A4",1.5,0.5,0.78],["G4",2,1,0.84],["E4",3,3,0.88],
-        ["G4",6,1.5,0.92],["A4",7.5,0.5,0.78],["G4",8,1,0.84],["E4",9,3,0.88],
-        // All is calm, all is bright
-        ["D5",12,2,0.95],["D5",14,1,0.82],["B4",15,3,0.90],
-        ["C5",18,2,0.95],["C5",20,1,0.80],["G4",21,3,0.86],
-        // Round yon virgin, mother and child
-        ["A4",24,2,0.92],["A4",26,1,0.80],["C5",27,1.5,0.92],["B4",28.5,0.5,0.78],["A4",29,1,0.82],
-        ["G4",30,1.5,0.88],["A4",31.5,0.5,0.76],["G4",32,1,0.80],["E4",33,3,0.85],
-        // Holy infant so tender and mild
-        ["A4",36,2,0.92],["A4",38,1,0.80],["C5",39,1.5,0.92],["B4",40.5,0.5,0.78],["A4",41,1,0.82],
-        ["G4",42,1.5,0.88],["A4",43.5,0.5,0.76],["G4",44,1,0.80],["E4",45,3,0.85],
-        // Sleep in heavenly peace
-        ["D5",48,2,0.98],["D5",50,1,0.85],["F5",51,1.5,0.96],["D5",52.5,0.5,0.80],["B4",53,1,0.84],
-        ["C5",54,3,0.98],["E5",57,3,0.96],
-        // Sleep in heavenly peace (收尾渐柔)
-        ["C5",60,1.5,0.90],["G4",61.5,0.5,0.75],["E4",62,1,0.78],
-        ["G4",63,1.5,0.86],["F4",64.5,0.5,0.74],["D4",65,1,0.76],["C4",66,5.2,0.88]
+        // --- Part 1: We Wish You a Merry Christmas (3/4 轻盈华尔兹感) ---
+        ["G5",0,1,0.92],
+        ["C6",1,1,1.00],["C6",2,0.5,0.88],["D6",2.5,0.5,0.86],["C6",3,0.5,0.86],["B5",3.5,0.5,0.84],
+        ["A5",4,1,0.94],["A5",5,1,0.88],["A5",6,1,0.90],
+        ["D6",7,1,1.00],["D6",8,0.5,0.88],["E6",8.5,0.5,0.86],["D6",9,0.5,0.86],["C6",9.5,0.5,0.84],
+        ["B5",10,1,0.94],["G5",11,1,0.88],["G5",12,1,0.90],
+        ["E6",13,1,1.00],["E6",14,0.5,0.88],["F6",14.5,0.5,0.88],["E6",15,0.5,0.86],["D6",15.5,0.5,0.84],
+        ["C6",16,1,0.96],["A5",17,1,0.88],["G5",18,0.5,0.84],["G5",18.5,0.5,0.86],
+        ["A5",19,1,0.92],["D6",20,1,0.94],["B5",21,1,0.92],["C6",22,2,1.00],
+
+        // --- Part 2: Jingle Bells 副歌（标志性圣诞欢快八音盒） ---
+        ["E6",24,1,0.98],["E6",25,1,0.92],["E6",26,2,1.00],
+        ["E6",28,1,0.98],["E6",29,1,0.92],["E6",30,2,1.00],
+        ["E6",32,1,0.98],["G6",33,1,1.00],["C6",34,1.5,0.96],["D6",35.5,0.5,0.86],["E6",36,4,1.00],
+        ["F6",40,1,0.98],["F6",41,1,0.92],["F6",42,1.5,0.95],["F6",43.5,0.5,0.86],
+        ["F6",44,1,0.94],["E6",45,1,0.92],["E6",46,1,0.90],["E6",47,0.5,0.84],["E6",47.5,0.5,0.84],
+        ["G6",48,1,1.00],["G6",49,1,0.94],["F6",50,1,0.94],["D6",51,1,0.92],["C6",52,3.5,1.00]
       ];
 
-      // 柔和左手琶音伴奏和弦（每小节 3 拍或 6 拍）
+      // 柔和晶莹八音盒左手分解和弦
       const CHORDS = [
-        [0,  ["C3","G3","C4","E4"]], [3,  ["C3","G3","E4"]],
-        [6,  ["C3","G3","C4","E4"]], [9,  ["C3","G3","E4"]],
-        [12, ["G3","B3","F4"]],      [15, ["G3","B3","D4"]],
-        [18, ["C3","G3","C4","E4"]], [21, ["C3","G3","E4"]],
-        [24, ["F3","C4","F4"]],      [27, ["F3","C4","F4"]],
-        [30, ["C3","G3","E4"]],      [33, ["C3","G3","E4"]],
-        [36, ["F3","C4","F4"]],      [39, ["F3","C4","F4"]],
-        [42, ["C3","G3","E4"]],      [45, ["C3","G3","E4"]],
-        [48, ["G3","B3","F4"]],      [51, ["G3","B3","F4"]],
-        [54, ["C3","G3","E4"]],      [57, ["A3","E4","C5"]],
-        [60, ["C3","G3","E4"]],      [63, ["G3","D4","F4"]],
-        [66, ["C3","G3","C4","E4","G4"]]
+        [1,  ["C4","G4","E5"]], [4,  ["F4","C5","A5"]], [7,  ["D4","A4","Fs5"]], [10, ["G4","D5","B5"]],
+        [13, ["E4","B4","G5"]], [16, ["A4","E5","C6"]], [19, ["F4","C5","G4","D5"]], [22, ["C4","G4","E5"]],
+        [24, ["C4","G4","E5","G5"]], [28, ["C4","G4","E5","G5"]], [32, ["C4","G4","E5"]], [36, ["C4","G4","E5","G5"]],
+        [40, ["F4","C5","A5"]], [44, ["C4","G4","E5"]], [48, ["G4","D5","B5"]], [52, ["C4","G4","E5","G5"]]
       ];
 
-      const BEAT_SEC = 0.50; // 温柔舒缓的 120 细分拍 (~60s / 2 小节呼吸感)
-      const LOOP_BEATS = 72; // 完整一轮 36 秒无缝循环
+      function encodeWavBlob(samples, sr) {
+        const len = samples.length;
+        const buf = new ArrayBuffer(44 + len * 2);
+        const view = new DataView(buf);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, "RIFF");
+        view.setUint32(4, 36 + len * 2, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sr, true);
+        view.setUint32(28, sr * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, "data");
+        view.setUint32(40, len * 2, true);
+        let off = 44;
+        for (let i = 0; i < len; i++) {
+          const s = Math.max(-1, Math.min(1, samples[i]));
+          view.setInt16(off, Math.round(s * 32767), true);
+          off += 2;
+        }
+        return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+      }
 
-      let audioCtx = null;
-      let masterGain = null;
-      let reverbNode = null;
-      let dryGain = null;
-      let wetGain = null;
-      let compressor = null;
-      let musicPlaying = true;   // 默认进入即开启音乐状态
-      let userMuted = false;     // 仅当用户手动点右上角静音后才保持静音
-      let loopScheduled = false;
-      let loopTimer = null;
-      let nextLoopTime = 0;
+      // 真实金属音梳八音盒单音合成器（带清脆拨片瞬态 + 金属泛音 + 轻盈雪铃感）
+      function stampMusicBoxNote(mix, sr, freq, startSec, durSec, vel, isArp, wrapLoop) {
+        if (!freq) return;
+        const total = mix.length;
+        const startIdx = Math.floor(startSec * sr);
+        const relSec = isArp ? Math.max(1.3, durSec * 1.4) : Math.max(1.65, durSec * 1.55);
+        const len = Math.floor(relSec * sr);
+        const w1 = 2 * Math.PI * freq / sr;
+        const w2 = w1 * 2.0;
+        const wBell = w1 * 2.756; // 真实八音盒钢片非整数金属光泽泛音
+        const wSpark = w1 * 4.02;
+        const amp = vel * (isArp ? 0.18 : 0.44);
+        const atkN = Math.max(1, Math.floor((isArp ? 0.012 : 0.003) * sr));
+        const d1 = (isArp ? 2.1 : 1.95) / sr;
+        const d2 = 5.2 / sr;
+        const dBell = 9.5 / sr;
+        const dSpark = 16.0 / sr;
+
+        for (let i = 0; i < len; i++) {
+          let idx = startIdx + i;
+          if (wrapLoop) idx = idx % total;
+          else if (idx < 0 || idx >= total) continue;
+
+          const atk = i < atkN ? (i / atkN) : 1.0;
+          const v =
+            Math.sin(w1 * i) * Math.exp(-i * d1) +
+            Math.sin(w2 * i) * Math.exp(-i * d2) * (isArp ? 0.22 : 0.30) +
+            Math.sin(wBell * i) * Math.exp(-i * dBell) * (isArp ? 0.05 : 0.16) +
+            Math.sin(wSpark * i) * Math.exp(-i * dSpark) * (isArp ? 0.02 : 0.08);
+          mix[idx] += v * atk * amp;
+        }
+      }
+
+      function buildChristmasMusicBoxUrl() {
+        const sr = 22050;
+        const beatSec = 0.43; // 轻快灵动的圣诞八音盒节拍（~24.1秒无缝循环）
+        const loopBeats = 56;
+        const totalSamples = Math.floor(sr * loopBeats * beatSec);
+        const mix = new Float32Array(totalSamples);
+
+        for (const [name, beat, dur, vel] of MELODY) {
+          stampMusicBoxNote(mix, sr, NOTE_HZ[name], beat * beatSec, dur * beatSec, vel, false, true);
+        }
+        for (const [beat, notes] of CHORDS) {
+          notes.forEach((n, idx) => {
+            stampMusicBoxNote(mix, sr, NOTE_HZ[n], (beat + idx * 0.34) * beatSec, 1.8 * beatSec, 0.72, true, true);
+          });
+        }
+
+        // 清透水晶八音盒空间混响
+        const taps = [
+          [Math.floor(sr * 0.11), 0.22],
+          [Math.floor(sr * 0.23), 0.15],
+          [Math.floor(sr * 0.39), 0.09]
+        ];
+        const wet = new Float32Array(totalSamples);
+        for (let i = 0; i < totalSamples; i++) {
+          let v = mix[i];
+          for (let k = 0; k < taps.length; k++) {
+            const j = i - taps[k][0];
+            v += mix[j >= 0 ? j : j + totalSamples] * taps[k][1];
+          }
+          wet[i] = v;
+        }
+
+        let maxAbs = 0.001;
+        for (let i = 0; i < totalSamples; i++) {
+          const a = Math.abs(wet[i]);
+          if (a > maxAbs) maxAbs = a;
+        }
+        const norm = 0.86 / maxAbs;
+        for (let i = 0; i < totalSamples; i++) {
+          wet[i] = Math.tanh(wet[i] * norm * 1.1) * 0.84;
+        }
+        return encodeWavBlob(wet, sr);
+      }
+
+      // 音效 1（方案1·纯氛围去旋律）：湖心清脆水滴晶鸣 + 上升星尘气流扫频 + 第5秒树顶星点亮单声清脆叮咚（绝不与八音盒打架！）
+      function buildTreeMagicSfxUrl() {
+        const sr = 22050;
+        const total = Math.floor(sr * 5.8);
+        const mix = new Float32Array(total);
+
+        // 0.03s 湖心星河绽放：一声极纯净透明的冰晶高音（无乱旋律）
+        stampMusicBoxNote(mix, sr, NOTE_HZ["G6"], 0.03, 1.35, 0.72, false, false);
+        stampMusicBoxNote(mix, sr, NOTE_HZ["C6"], 0.05, 1.25, 0.42, true, false);
+
+        // 0.65s ~ 4.85s 柔和上升星尘风声（带通扫频 + 极轻空气丝绒质感，同步螺旋光轨与织树波浪）
+        let lp1 = 0, lp2 = 0;
+        const startI = Math.floor(sr * 0.65);
+        const endI = Math.floor(sr * 4.95);
+        const span = endI - startI;
+        for (let i = startI; i < endI; i++) {
+          const u = (i - startI) / span; // 0 -> 1
+          // 柔和渐强并在顶星点亮前自然收束
+          const env = Math.pow(Math.sin(u * Math.PI), 0.75) * (0.28 + 0.48 * u);
+          const n = Math.random() * 2 - 1;
+          // 高低双低通相减模拟平滑上升的空气带通扫频
+          const cHigh = 0.045 + u * 0.24;
+          const cLow  = 0.015 + u * 0.09;
+          lp1 += (n - lp1) * cHigh;
+          lp2 += (n - lp2) * cLow;
+          const wind = (lp1 - lp2) * env * 1.15;
+          // 极微弱细碎冰晶飘雪高频沙沙声
+          const frost = (n - lp1) * env * 0.06;
+          mix[i] += wind + frost;
+        }
+
+        // 4.95s 树顶 3D 粒子圣诞星点亮：一声通透纯净的银铃晶鸣，顺滑引出八音盒主旋律！
+        stampMusicBoxNote(mix, sr, NOTE_HZ["C6"], 4.92, 1.6, 0.68, false, false);
+        stampMusicBoxNote(mix, sr, NOTE_HZ["G6"], 4.96, 1.8, 0.88, false, false);
+
+        let maxAbs = 0.001;
+        for (let i = 0; i < total; i++) maxAbs = Math.max(maxAbs, Math.abs(mix[i]));
+        for (let i = 0; i < total; i++) mix[i] = Math.tanh((mix[i] / maxAbs) * 1.12) * 0.78;
+        return encodeWavBlob(mix, sr);
+      }
+
+      // 音效 2：烟花绽放（真实远山低沉爆心 + 金色柳枝火花噼啪细雨，约 1.65 秒）
+      function buildFireworkSfxUrl() {
+        const sr = 22050;
+        const total = Math.floor(sr * 1.65);
+        const mix = new Float32Array(total);
+        let lpBoom = 0, lpFizz = 0;
+        let phase = 0;
+
+        for (let i = 0; i < total; i++) {
+          const t = i / sr;
+          // 1) 低频远空烟花爆心「咚」（115Hz 快速滑落到 36Hz）
+          const freq = 36 + 82 * Math.exp(-t * 14.0);
+          phase += 2 * Math.PI * freq / sr;
+          const boomEnv = Math.min(1, t / 0.006) * Math.exp(-t * 7.8);
+          const boom = Math.sin(phase) * boomEnv * 0.85;
+
+          // 2) 中低频空气爆裂冲击波
+          const rawN = Math.random() * 2 - 1;
+          lpBoom += (rawN - lpBoom) * 0.16;
+          const burst = lpBoom * Math.exp(-t * 9.5) * 0.95;
+
+          // 3) 柳枝火星细碎噼啪闪烁声（0.08s ~ 1.45s 渐散）
+          const hpN = rawN - lpFizz;
+          lpFizz += (rawN - lpFizz) * 0.42;
+          const crackleGate = Math.random() < (0.045 * Math.exp(-t * 1.6)) ? 1.0 : 0.16;
+          const fizzEnv = (t > 0.04 ? Math.exp(-(t - 0.04) * 2.6) : t / 0.04) * crackleGate;
+          const fizz = hpN * fizzEnv * 0.52;
+
+          mix[i] = boom + burst + fizz;
+        }
+        // 加一点清亮极微弱的星火回声
+        const dly = Math.floor(sr * 0.085);
+        for (let i = total - 1; i >= dly; i--) {
+          mix[i] += mix[i - dly] * 0.22;
+        }
+        let maxAbs = 0.001;
+        for (let i = 0; i < total; i++) maxAbs = Math.max(maxAbs, Math.abs(mix[i]));
+        for (let i = 0; i < total; i++) mix[i] = Math.tanh((mix[i] / maxAbs) * 1.15) * 0.72;
+        return encodeWavBlob(mix, sr);
+      }
+
+      // 音效 3：巨型粒子圣诞星变身璀璨晶铃（约 1.8 秒）
+      function buildStarMorphSfxUrl() {
+        const sr = 22050;
+        const total = Math.floor(sr * 1.8);
+        const mix = new Float32Array(total);
+        ["C5","G5","B5","E6","G6","C7"].forEach((n, i) => {
+          stampMusicBoxNote(mix, sr, NOTE_HZ[n], i * 0.075, 1.3, 0.78, false, false);
+        });
+        let maxAbs = 0.001;
+        for (let i = 0; i < total; i++) maxAbs = Math.max(maxAbs, Math.abs(mix[i]));
+        for (let i = 0; i < total; i++) mix[i] = Math.tanh((mix[i] / maxAbs) * 1.1) * 0.72;
+        return encodeWavBlob(mix, sr);
+      }
+
+      // 初始化 BGM + 音效池（全走原生 <audio>，绕过静音键、支持多发烟花重叠绽放）
+      let userMuted = false;
+      bgmEl.src = buildChristmasMusicBoxUrl();
+      bgmEl.volume = 0.82;
+
+      const sfxTreeUrl = buildTreeMagicSfxUrl();
+      const sfxFwUrl = buildFireworkSfxUrl();
+      const sfxStarUrl = buildStarMorphSfxUrl();
+
+      const sfxTreeEl = new Audio(sfxTreeUrl);
+      sfxTreeEl.preload = "auto";
+      sfxTreeEl.volume = 0.72;
+
+      const sfxStarEl = new Audio(sfxStarUrl);
+      sfxStarEl.preload = "auto";
+      sfxStarEl.volume = 0.68;
+
+      // 4 通道烟花音效池，连点夜空也能叠加出立体烟花齐放感
+      const sfxFwPool = Array.from({ length: 4 }, () => {
+        const a = new Audio(sfxFwUrl);
+        a.preload = "auto";
+        a.volume = 0.62;
+        return a;
+      });
+      let sfxFwCursor = 0;
+
+      function playSfx(audioObj) {
+        if (userMuted || !audioObj) return;
+        try {
+          audioObj.currentTime = 0;
+          const p = audioObj.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch (e) {}
+      }
+
+      function playTreeSfx() { playSfx(sfxTreeEl); }
+      function playStarMorphSfx() { playSfx(sfxStarEl); }
+      function playFireworkSfx() {
+        const a = sfxFwPool[sfxFwCursor];
+        sfxFwCursor = (sfxFwCursor + 1) % sfxFwPool.length;
+        playSfx(a);
+      }
 
       function updateMusicUI() {
         const showOn = !userMuted;
@@ -465,163 +689,20 @@
         musicIconOff.style.display = showOn ? "none" : "block";
       }
 
-      function createImpulse(ctx, seconds = 2.4, decay = 2.3) {
-        const len = Math.floor(ctx.sampleRate * seconds);
-        const buf = ctx.createBuffer(2, len, ctx.sampleRate);
-        for (let ch = 0; ch < 2; ch++) {
-          const d = buf.getChannelData(ch);
-          for (let i = 0; i < len; i++) {
-            d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
-          }
-        }
-        return buf;
-      }
-
-      function initAudio() {
-        if (audioCtx) return true;
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return false;
-        audioCtx = new AC();
-        masterGain = audioCtx.createGain();
-        masterGain.gain.value = 0.85;
-
-        const lp = audioCtx.createBiquadFilter();
-        lp.type = "lowpass";
-        lp.frequency.value = 4200;
-
-        compressor = audioCtx.createDynamicsCompressor();
-        compressor.threshold.value = -10;
-        compressor.knee.value = 18;
-        compressor.ratio.value = 4;
-        compressor.attack.value = 0.01;
-        compressor.release.value = 0.18;
-
-        reverbNode = audioCtx.createConvolver();
-        reverbNode.buffer = createImpulse(audioCtx, 2.4, 2.3);
-
-        dryGain = audioCtx.createGain();
-        dryGain.gain.value = 0.88;
-        wetGain = audioCtx.createGain();
-        wetGain.gain.value = 0.45;
-
-        masterGain.connect(lp);
-        lp.connect(dryGain);
-        lp.connect(reverbNode);
-        reverbNode.connect(wetGain);
-        dryGain.connect(compressor);
-        wetGain.connect(compressor);
-        compressor.connect(audioCtx.destination);
-        return true;
-      }
-
-      function unlockSilentBuffer() {
-        if (!audioCtx) return;
-        try {
-          const b = audioCtx.createBuffer(1, 1, 22050);
-          const s = audioCtx.createBufferSource();
-          s.buffer = b;
-          s.connect(audioCtx.destination);
-          s.start(0);
-        } catch (e) {}
-      }
-
-      function playBoxNote(freq, startTime, durSec, vel, isArp) {
-        if (!audioCtx || !masterGain || !freq) return;
-        const osc1 = audioCtx.createOscillator();
-        const osc2 = audioCtx.createOscillator();
-        const g1 = audioCtx.createGain();
-        const g2 = audioCtx.createGain();
-
-        osc1.type = "sine";
-        osc1.frequency.setValueAtTime(freq, startTime);
-        // 清脆温暖的八音盒钢片泛音
-        osc2.type = isArp ? "triangle" : "sine";
-        osc2.frequency.setValueAtTime(freq * (isArp ? 2.0 : 3.0), startTime);
-
-        const peak = vel * (isArp ? 0.28 : 0.62);
-        const rel = isArp ? Math.max(1.5, durSec * 1.45) : Math.max(2.0, durSec * 1.65);
-
-        g1.gain.setValueAtTime(0.0001, startTime);
-        g1.gain.linearRampToValueAtTime(peak, startTime + 0.012);
-        g1.gain.exponentialRampToValueAtTime(0.0001, startTime + rel);
-
-        g2.gain.setValueAtTime(0.0001, startTime);
-        g2.gain.linearRampToValueAtTime(peak * (isArp ? 0.24 : 0.28), startTime + 0.008);
-        g2.gain.exponentialRampToValueAtTime(0.0001, startTime + (isArp ? 0.55 : 0.48));
-
-        osc1.connect(g1);
-        osc2.connect(g2);
-        g1.connect(masterGain);
-        g2.connect(masterGain);
-
-        osc1.start(startTime);
-        osc2.start(startTime);
-        osc1.stop(startTime + rel + 0.08);
-        osc2.stop(startTime + 0.72);
-      }
-
-      function scheduleLoop() {
-        if (userMuted || !audioCtx || audioCtx.state !== "running") {
-          loopScheduled = false;
-          return;
-        }
-        loopScheduled = true;
-        const now = audioCtx.currentTime;
-        if (nextLoopTime < now + 0.02) nextLoopTime = now + 0.04;
-
-        const base = nextLoopTime;
-        for (const [name, beat, dur, vel] of MELODY) {
-          playBoxNote(NOTE_HZ[name], base + beat * BEAT_SEC, dur * BEAT_SEC, vel, false);
-        }
-        for (const [beat, notes] of CHORDS) {
-          notes.forEach((n, idx) => {
-            playBoxNote(NOTE_HZ[n], base + (beat + idx * 0.42) * BEAT_SEC, 2.2 * BEAT_SEC, 0.76, true);
-          });
-        }
-
-        nextLoopTime = base + LOOP_BEATS * BEAT_SEC;
-        const waitMs = Math.max(200, (nextLoopTime - audioCtx.currentTime - 1.2) * 1000);
-        if (loopTimer) clearTimeout(loopTimer);
-        loopTimer = setTimeout(scheduleLoop, waitMs);
-      }
-
       function startMusic() {
         if (userMuted) return;
-        if (!initAudio()) return;
-        musicPlaying = true;
         updateMusicUI();
-
-        unlockSilentBuffer();
-        const beginSchedule = () => {
-          if (userMuted || !audioCtx) return;
-          if (audioCtx.state === "running") {
-            masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
-            masterGain.gain.setTargetAtTime(0.85, audioCtx.currentTime, 0.05);
-            if (!loopScheduled) {
-              nextLoopTime = audioCtx.currentTime + 0.04;
-              scheduleLoop();
-            }
-          }
-        };
-
-        if (audioCtx.state === "suspended") {
-          audioCtx.resume().then(beginSchedule).catch(() => {});
-        } else {
-          beginSchedule();
+        const p = bgmEl.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {});
         }
       }
 
       function stopMusic() {
-        musicPlaying = false;
-        loopScheduled = false;
-        if (loopTimer) {
-          clearTimeout(loopTimer);
-          loopTimer = null;
-        }
-        if (audioCtx && masterGain) {
-          masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
-          masterGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.05);
-        }
+        bgmEl.pause();
+        sfxTreeEl.pause();
+        sfxStarEl.pause();
+        sfxFwPool.forEach((a) => a.pause());
         updateMusicUI();
       }
 
@@ -636,7 +717,7 @@
         }
       });
 
-      // 进入页面立即尝试自动播放；若被浏览器/微信策略挂起，则在首次任意触控/点击时立刻解锁起播
+      // 页面加载立刻尝试播放 + 微信官方自动播放钩子 + 首次任意交互保底起播
       updateMusicUI();
       startMusic();
       document.addEventListener("WeixinJSBridgeReady", () => {
@@ -644,7 +725,7 @@
       }, false);
 
       const unlockOnGesture = () => {
-        if (!userMuted && (!audioCtx || audioCtx.state !== "running" || !loopScheduled)) {
+        if (!userMuted && bgmEl.paused) {
           startMusic();
         }
       };
@@ -653,18 +734,11 @@
       });
 
       document.addEventListener("visibilitychange", () => {
-        if (!audioCtx || userMuted) return;
+        if (userMuted) return;
         if (document.hidden) {
-          loopScheduled = false;
-          if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
-          audioCtx.suspend().catch(() => {});
+          bgmEl.pause();
         } else {
-          audioCtx.resume().then(() => {
-            if (!userMuted && !loopScheduled) {
-              nextLoopTime = audioCtx.currentTime + 0.08;
-              scheduleLoop();
-            }
-          }).catch(() => {});
+          startMusic();
         }
       });
 
@@ -1441,6 +1515,7 @@
           });
         }
         fireworks.push({ cx, cy, age: 0, sparks });
+        playFireworkSfx();
       }
 
       const penSparks = [];
@@ -1722,8 +1797,54 @@
       let dragging = false, movedDist = 0;
       let lastPx = 0, lastPy = 0, downPx = 0, downPy = 0, downMs = 0;
 
+      let sfxUnlocked = false;
+      function unlockAllSfx() {
+        if (sfxUnlocked) return;
+        sfxUnlocked = true;
+        [sfxStarEl, ...sfxFwPool].forEach((a) => {
+          try {
+            const origVol = a.volume;
+            a.volume = 0;
+            const p = a.play();
+            if (p && typeof p.then === "function") {
+              p.then(() => { a.pause(); a.currentTime = 0; a.volume = origVol; }).catch(() => { a.volume = origVol; });
+            } else {
+              a.pause(); a.currentTime = 0; a.volume = origVol;
+            }
+          } catch (e) {}
+        });
+      }
+
+      // 方案1分幕音量包络：
+      // - 开屏页：柔和播放八音盒（0.52）
+      // - 点击「拆开礼物」前 4.9s（织树高光期）：八音盒静音保持解锁态（0.0），让位给纯净织树氛围音效
+      // - 第 5.0s（树顶圣诞星点亮 + 极光升起瞬间）：八音盒从第 1 拍切入并丝滑淡入至 0.84！
+      let bgmCueTriggered = false;
+      function syncBgmStageVolume(playSec) {
+        if (userMuted) return;
+        if (phase === "intro") {
+          bgmEl.volume = 0.52;
+          return;
+        }
+        if (playSec < 4.95) {
+          bgmEl.volume = 0.0;
+        } else {
+          if (!bgmCueTriggered) {
+            bgmCueTriggered = true;
+            try { bgmEl.currentTime = 0; } catch (e) {}
+            if (bgmEl.paused) startMusic();
+          }
+          const fade = clamp((playSec - 4.95) / 1.1, 0, 1);
+          bgmEl.volume = easeOutCubic(fade) * 0.84;
+        }
+      }
+
       function startExperience() {
+        bgmCueTriggered = false;
+        bgmEl.volume = 0.0;
         startMusic();
+        playTreeSfx();
+        unlockAllSfx();
         phase = "playing";
         playStartMs = performance.now();
         nextAutoFw = 7.3;
@@ -1742,6 +1863,12 @@
 
       function restartIntro() {
         phase = "intro";
+        bgmCueTriggered = false;
+        sfxTreeEl.pause();
+        if (!userMuted) {
+          bgmEl.volume = 0.52;
+          if (bgmEl.paused) startMusic();
+        }
         morph = 0;
         starLocked = false;
         holdingStar = false;
@@ -1761,6 +1888,7 @@
         starBtn.classList.toggle("active", starLocked);
         starBtn.textContent = starLocked ? "✦ 回到圣诞树" : "✦ 粒子圣诞星";
         if (starLocked) {
+          playStarMorphSfx();
           spawnWillowFirework(W * 0.22, H * 0.24);
           spawnWillowFirework(W * 0.78, H * 0.24);
         }
@@ -1792,6 +1920,7 @@
           holdTimer = setTimeout(() => {
             if (isPressing && movedDist < 16) {
               holdingStar = true;
+              playStarMorphSfx();
               spawnWillowFirework(W * 0.24, H * 0.22);
               spawnWillowFirework(W * 0.76, H * 0.22);
             }
@@ -1985,6 +2114,7 @@
 
         if (phase === "intro") {
           // Act 0 开屏
+          syncBgmStageVolume(0);
           drawGLVortex(tSec, 0.96, 0.0);
           const snowY = isPortrait ? H * 0.28 : H * 0.26;
           const snowR = isPortrait ? Math.min(W * 0.145, 58) : Math.min(H * 0.092, 60);
@@ -1992,6 +2122,7 @@
 
         } else {
           const playSec = (nowMs - playStartMs) / 1000;
+          syncBgmStageVolume(playSec);
 
           // 阶段 5：极光在树成型时于雪山后方夜空缓缓升起（5.8s -> 8.2s）
           const auroraA = easeInOutCubic((playSec - 5.6) / 2.6);
