@@ -742,7 +742,9 @@
         }
       });
 
-      const fx = fxCanvas.getContext("2d");
+      const IS_MOBILE_DEVICE = /Android|iPhone|iPad|iPod|MicroMessenger|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768;
+
+      const fx = fxCanvas.getContext("2d", { alpha: true });
 
       // ============================================================
       // 布局与 object-fit: cover 精确坐标映射（确保天空遮罩 1px 不偏）
@@ -840,11 +842,12 @@
       `;
 
       const AURORA_FS = `
-        precision highp float;
+        precision mediump float;
         varying vec2 vUv;
         uniform float uTime;
         uniform float uAlpha;
         uniform float uPortrait;
+        uniform float uLowPower;
         uniform vec2 uImgUvScale;
         uniform sampler2D uRidgeTex;
 
@@ -865,20 +868,24 @@
           return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }
 
+        // 移动端使用 3 层 fbm，大幅降低片元算力且保持柔滑丝绸质感
         float fbm(vec2 p) {
           float v = 0.0;
           float a = 0.5;
           mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-          for (int i = 0; i < 4; i++) {
+          v += a * noise(p); p = rot * p * 2.04; a *= 0.5;
+          v += a * noise(p); p = rot * p * 2.04; a *= 0.5;
+          v += a * noise(p);
+          if (uLowPower < 0.5) {
+            p = rot * p * 2.04; a *= 0.5;
             v += a * noise(p);
-            p = rot * p * 2.04;
-            a *= 0.5;
           }
           return v;
         }
 
         float silkRibbon(vec2 uv, float xCenter, float xWidth, float yBase, float tSpeed, float seed) {
           float dx = (uv.x - xCenter) / xWidth;
+          if (abs(dx) > 2.4) return 0.0;
           float xMask = exp(-dx * dx * 1.25);
 
           float warp = fbm(vec2(uv.x * 2.4 + seed, uTime * 0.09 + seed * 0.5));
@@ -890,20 +897,16 @@
           float h = uv.y - bottom;
           if (h < -0.05) return 0.0;
 
-          // 高空丝绸帘幕：下沿柔亮、向上自然消散于深空
           float crest = smoothstep(-0.035, 0.05, h) * exp(-max(h, 0.0) * (uPortrait > 0.5 ? 5.2 : 5.6));
-          float fineFold = 0.84 + 0.16 * fbm(vec2(uv.x * 14.0 + warp * 2.0 - uTime * 0.18, uv.y * 1.4 + seed));
-          float breath = 0.78 + 0.22 * fbm(vec2(uv.x * 3.8 - uTime * 0.08, uv.y * 2.2 - uTime * 0.12));
-          return xMask * crest * fineFold * breath;
+          float fineFold = 0.84 + 0.16 * noise(vec2(uv.x * 14.0 + warp * 2.0 - uTime * 0.18, uv.y * 1.4 + seed));
+          return xMask * crest * fineFold;
         }
 
         void main() {
           if (uAlpha <= 0.002) discard;
 
-          // 与背景图严格同步的像素级山脊遮罩（极光只在山脊之上天空出现，雪峰纤尘不染！）
           vec2 imgUv = (vUv - 0.5) * uImgUvScale + 0.5;
           float ridgeY = texture2D(uRidgeTex, vec2(clamp(imgUv.x, 0.0, 1.0), 0.5)).r;
-          // 紧贴山脊处完全截断，向上 5% 柔化过渡（绝不染白雪山）
           float behindMountain = smoothstep(ridgeY + 0.004, ridgeY + 0.058, imgUv.y);
           float topFade = smoothstep(1.0, 0.86, vUv.y);
           float skyMask = behindMountain * topFade;
@@ -911,17 +914,16 @@
 
           float yBase = uPortrait > 0.5 ? 0.58 : 0.62;
 
-          // 电影克制派北欧冷极光：低饱和高级青绿 + 极淡暮紫（保留原生深空与银河星点）
-          float l1 = silkRibbon(vUv, 0.25, 0.28, yBase + 0.01, 0.26, 1.3);
-          float l2 = silkRibbon(vUv, 0.39, 0.22, yBase + 0.07, -0.20, 4.1);
+          float l1 = silkRibbon(vUv, 0.25, 0.29, yBase + 0.01, 0.26, 1.3);
+          float l2 = uLowPower > 0.5 ? 0.0 : silkRibbon(vUv, 0.39, 0.22, yBase + 0.07, -0.20, 4.1);
           vec3 colLeft =
-            vec3(0.08, 0.78, 0.68) * l1 * 0.85 +
+            vec3(0.08, 0.78, 0.68) * l1 * (uLowPower > 0.5 ? 1.08 : 0.85) +
             vec3(0.14, 0.54, 0.86) * l2 * 0.58;
 
-          float r1 = silkRibbon(vUv, 0.74, 0.27, yBase + 0.02, -0.25, 6.8);
-          float r2 = silkRibbon(vUv, 0.61, 0.21, yBase + 0.08, 0.19, 2.5);
+          float r1 = silkRibbon(vUv, 0.74, 0.28, yBase + 0.02, -0.25, 6.8);
+          float r2 = uLowPower > 0.5 ? 0.0 : silkRibbon(vUv, 0.61, 0.21, yBase + 0.08, 0.19, 2.5);
           vec3 colRight =
-            vec3(0.54, 0.28, 0.88) * r1 * 0.80 +
+            vec3(0.54, 0.28, 0.88) * r1 * (uLowPower > 0.5 ? 1.05 : 0.80) +
             vec3(0.76, 0.34, 0.74) * r2 * 0.48;
 
           vec3 col = (colLeft + colRight) * skyMask * uAlpha * 0.54;
@@ -1207,8 +1209,9 @@
         }
       `;
 
-      // 初始化 WebGL 资源
+      // 初始化 WebGL 资源并缓存全部 attribute/uniform 句柄（消除每帧跨桥查找开销）
       let auroraProg, treeProg, vortexProg;
+      let auroraLoc = {}, treeLoc = {}, vortexLoc = {};
       let quadBuf, treeBuf, vortexBuf;
       let ridgeTexDesktop, ridgeTexMobile;
       let treeVertexCount = 0;
@@ -1282,6 +1285,10 @@
           data.push(tx, ty, tz, hx, hy, hz, size, phase, kind, yOrd, r, g, b);
         };
 
+        // 移动端自适应粒子密度（~2.2万 vs 桌面 ~4.8万），略微补偿粒径保证观感同样丰满且 60fps 丝滑
+        const density = IS_MOBILE_DEVICE ? 0.46 : 1.0;
+        const sizeBoost = IS_MOBILE_DEVICE ? 1.15 : 1.0;
+
         const tiers = 15;
         const baseRadius = 0.43;
 
@@ -1292,7 +1299,7 @@
           const maxR = Math.pow(1 - tNorm * 0.93, 0.93) * baseRadius;
           const branches = Math.max(6, Math.round(15 - tNorm * 8));
           const tierTwist = tier * 1.17;
-          const needlesPerBranch = Math.round(lerp(280, 66, tNorm));
+          const needlesPerBranch = Math.max(24, Math.round(lerp(280, 66, tNorm) * density));
 
           for (let b = 0; b < branches; b++) {
             const bAngle = tierTwist + (b / branches) * Math.PI * 2 + rand(-0.15, 0.15);
@@ -1311,23 +1318,22 @@
               const ty = clamp(tierY + yDroop, 0.02, 0.985);
 
               const [hx, hy, hz] = sampleGiantHeartPos();
-              // ~10% 为棱镜钻光闪点（视频1 高级珠宝色散感）
               const isPrism = Math.random() < 0.095;
               const kind = isPrism ? 1.0 : 0.0;
-              const size = isPrism ? rand(4.8, 8.2) : rand(1.4, 3.1);
+              const size = (isPrism ? rand(4.8, 8.2) : rand(1.4, 3.1)) * sizeBoost;
 
               const cr = Math.random();
               let R, G, B;
               if (isPrism) {
                 R = 1.0; G = 0.99; B = 1.0;
               } else if (cr < 0.54) {
-                R = 0.95; G = 0.97; B = 1.0;       // 极净冷钻白
+                R = 0.95; G = 0.97; B = 1.0;
               } else if (cr < 0.78) {
-                R = 0.74; G = 0.89; B = 1.0;       // 冰晶浅银蓝
+                R = 0.74; G = 0.89; B = 1.0;
               } else if (cr < 0.89) {
-                R = 0.98; G = 0.90; B = 0.96;      // 极淡星云粉白
+                R = 0.98; G = 0.90; B = 0.96;
               } else {
-                R = 1.0; G = 0.90; B = 0.68;       // 细暖香槟金
+                R = 1.0; G = 0.90; B = 0.68;
               }
 
               pushVert(tx, ty, tz, hx, hy, hz, size, rand(0, 6.28), kind, ty, R, G, B);
@@ -1336,7 +1342,8 @@
         }
 
         // 2) 内部柔和钻光填充核
-        for (let i = 0; i < 6800; i++) {
+        const coreCount = Math.round(6800 * density);
+        for (let i = 0; i < coreCount; i++) {
           const y = Math.pow(Math.random(), 0.72) * 0.94 + 0.025;
           const r = Math.pow(1 - y * 0.93, 0.93) * baseRadius * rand(0.10, 0.84);
           const a = Math.random() * Math.PI * 2;
@@ -1345,13 +1352,13 @@
           pushVert(
             Math.cos(a) * r, y, Math.sin(a) * r,
             hx, hy, hz,
-            rand(1.45, 3.0), rand(0, 6.28), 0.0, y,
+            rand(1.45, 3.0) * sizeBoost, rand(0, 6.28), 0.0, y,
             warm ? 1.0 : 0.84, warm ? 0.90 : 0.92, warm ? 0.70 : 1.0
           );
         }
 
         // 3) 紧贴树枝的纤细暖金灯串花环
-        const garlandTotal = 5200;
+        const garlandTotal = Math.round(5200 * (IS_MOBILE_DEVICE ? 0.62 : 1.0));
         const spiralTurns = 7.4;
         for (let i = 0; i < garlandTotal; i++) {
           const t = i / (garlandTotal - 1);
@@ -1362,18 +1369,19 @@
           const r = Math.pow(1 - yBase * 0.93, 0.93) * baseRadius * (0.982 + rand(-0.016, 0.016));
           const ang = t * Math.PI * 2 * spiralTurns + rand(-0.02, 0.02);
           const [hx, hy, hz] = sampleGiantHeartPos();
-          const isBulb = (i % 16 === 0);
+          const isBulb = (i % 14 === 0);
           pushVert(
             Math.cos(ang) * r, y, Math.sin(ang) * r,
             hx, hy, hz,
-            isBulb ? rand(4.2, 6.2) : rand(1.5, 2.6),
+            (isBulb ? rand(4.2, 6.2) : rand(1.5, 2.6)) * sizeBoost,
             rand(0, 6.28), 2.0, y,
             1.0, isBulb ? 0.95 : 0.85, isBulb ? 0.78 : 0.52
           );
         }
 
         // 4) 树干微光柱
-        for (let i = 0; i < 580; i++) {
+        const trunkCount = Math.round(580 * (IS_MOBILE_DEVICE ? 0.6 : 1.0));
+        for (let i = 0; i < trunkCount; i++) {
           const y = rand(0.0, 0.072);
           const r = rand(0.0, 0.030) * (1.15 - y * 4.5);
           const a = rand(0, Math.PI * 2);
@@ -1381,13 +1389,13 @@
           pushVert(
             Math.cos(a) * r, y, Math.sin(a) * r,
             hx, hy, hz,
-            rand(1.9, 3.4), rand(0, 6.28), 3.0, y,
+            rand(1.9, 3.4) * sizeBoost, rand(0, 6.28), 3.0, y,
             1.0, 0.92, 0.74
           );
         }
 
-        // 5) 树顶 3D 立体切割粒子圣诞星（2,100 颗钻白香槟金粒子勾勒五芒锐角与立体棱面！）
-        const apexStarCount = 2100;
+        // 5) 树顶 3D 立体切割粒子圣诞星
+        const apexStarCount = IS_MOBILE_DEVICE ? 1200 : 2100;
         for (let i = 0; i < apexStarCount; i++) {
           const [ax, ay, az] = sample3DStarPoint(0, 1.048, 0.088, 0.028, 0.54);
           const [gsx, gsy, gsz] = sampleGiantHeartPos();
@@ -1400,7 +1408,7 @@
           pushVert(
             ax, ay, az,
             gsx, gsy, gsz,
-            isGlint ? rand(4.4, 7.0) : rand(1.65, 3.1),
+            (isGlint ? rand(4.4, 7.0) : rand(1.65, 3.1)) * sizeBoost,
             rand(0, 6.28), 4.0, 1.0,
             R, G, B
           );
@@ -1413,7 +1421,8 @@
       function buildVortexGeometry() {
         const data = [];
         const arms = 4;
-        const count = 13500;
+        const count = IS_MOBILE_DEVICE ? 6800 : 13500;
+        const szBoost = IS_MOBILE_DEVICE ? 1.16 : 1.0;
         for (let i = 0; i < count; i++) {
           const arm = i % arms;
           const u = Math.pow(Math.random(), 0.76);
@@ -1421,7 +1430,7 @@
           const spiralTwist = radius * 7.2;
           const spread = (Math.random() - 0.5) * (0.20 + radius * 0.36);
           const angle = (arm / arms) * Math.PI * 2 + spiralTwist + spread;
-          const size = Math.random() < 0.14 ? rand(3.2, 5.4) : rand(1.3, 2.7);
+          const size = (Math.random() < 0.14 ? rand(3.2, 5.4) : rand(1.3, 2.7)) * szBoost;
           const phase = Math.random();
 
           const warm = Math.random() < 0.78;
@@ -1440,6 +1449,48 @@
         auroraProg = createProgram(AURORA_VS, AURORA_FS);
         treeProg = createProgram(TREE_VS, TREE_FS);
         vortexProg = createProgram(VORTEX_VS, VORTEX_FS);
+
+        auroraLoc = {
+          aPos: gl.getAttribLocation(auroraProg, "aPos"),
+          uRidgeTex: gl.getUniformLocation(auroraProg, "uRidgeTex"),
+          uTime: gl.getUniformLocation(auroraProg, "uTime"),
+          uAlpha: gl.getUniformLocation(auroraProg, "uAlpha"),
+          uPortrait: gl.getUniformLocation(auroraProg, "uPortrait"),
+          uLowPower: gl.getUniformLocation(auroraProg, "uLowPower"),
+          uImgUvScale: gl.getUniformLocation(auroraProg, "uImgUvScale")
+        };
+
+        treeLoc = {
+          aTreePos: gl.getAttribLocation(treeProg, "aTreePos"),
+          aStarPos: gl.getAttribLocation(treeProg, "aStarPos"),
+          aMeta: gl.getAttribLocation(treeProg, "aMeta"),
+          aColor: gl.getAttribLocation(treeProg, "aColor"),
+          uTime: gl.getUniformLocation(treeProg, "uTime"),
+          uScanY: gl.getUniformLocation(treeProg, "uScanY"),
+          uSpireT: gl.getUniformLocation(treeProg, "uSpireT"),
+          uApexStarA: gl.getUniformLocation(treeProg, "uApexStarA"),
+          uMorph: gl.getUniformLocation(treeProg, "uMorph"),
+          uTreeAlpha: gl.getUniformLocation(treeProg, "uTreeAlpha"),
+          uRotY: gl.getUniformLocation(treeProg, "uRotY"),
+          uRotX: gl.getUniformLocation(treeProg, "uRotX"),
+          uScale: gl.getUniformLocation(treeProg, "uScale"),
+          uBaseNdcY: gl.getUniformLocation(treeProg, "uBaseNdcY"),
+          uShoreNdcY: gl.getUniformLocation(treeProg, "uShoreNdcY"),
+          uAspect: gl.getUniformLocation(treeProg, "uAspect"),
+          uDpr: gl.getUniformLocation(treeProg, "uDpr"),
+          uMirror: gl.getUniformLocation(treeProg, "uMirror")
+        };
+
+        vortexLoc = {
+          aVortex: gl.getAttribLocation(vortexProg, "aVortex"),
+          aColor: gl.getAttribLocation(vortexProg, "aColor"),
+          uTime: gl.getUniformLocation(vortexProg, "uTime"),
+          uAlpha: gl.getUniformLocation(vortexProg, "uAlpha"),
+          uCollapse: gl.getUniformLocation(vortexProg, "uCollapse"),
+          uAspect: gl.getUniformLocation(vortexProg, "uAspect"),
+          uDpr: gl.getUniformLocation(vortexProg, "uDpr"),
+          uCenterY: gl.getUniformLocation(vortexProg, "uCenterY")
+        };
 
         quadBuf = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -1465,7 +1516,7 @@
       // ============================================================
       // 2D FX 特效层（雪花、湖心涟漪、空中一笔螺旋光轨、顶心光晕、高空金字手写、柳枝烟花、长按光环）
       // ============================================================
-      const snowflakes = Array.from({ length: 120 }, () => ({
+      const snowflakes = Array.from({ length: IS_MOBILE_DEVICE ? 64 : 115 }, () => ({
         x: Math.random(),
         y: Math.random(),
         r: rand(0.8, 2.3),
@@ -1478,7 +1529,8 @@
       let splashSparks = [];
       function createSplashSparks() {
         splashSparks = [];
-        for (let i = 0; i < 82; i++) {
+        const n = IS_MOBILE_DEVICE ? 52 : 82;
+        for (let i = 0; i < n; i++) {
           const ang = rand(-Math.PI * 0.92, -Math.PI * 0.08);
           const spd = rand(110, 390);
           splashSparks.push({
@@ -1491,10 +1543,22 @@
       }
 
       const fireworks = [];
-      function spawnWillowFirework(px, py) {
+      const MAX_FIREWORKS = IS_MOBILE_DEVICE ? 3 : 5;
+      const FW_TAP_COOLDOWN_MS = 650; // 烟花手动点击连点限流冷却（650ms）
+      let lastManualFwMs = 0;
+
+      function spawnWillowFirework(px, py, isManual) {
+        const now = performance.now();
+        if (isManual) {
+          if (now - lastManualFwMs < FW_TAP_COOLDOWN_MS) return false;
+          if (fireworks.length >= MAX_FIREWORKS) return false;
+          lastManualFwMs = now;
+        } else if (fireworks.length >= MAX_FIREWORKS) {
+          return false;
+        }
         const cx = px !== undefined ? px : (Math.random() < 0.5 ? rand(0.11, 0.27) : rand(0.73, 0.89)) * W;
         const cy = py !== undefined ? py : rand(0.14, 0.31) * H;
-        const count = 92;
+        const count = IS_MOBILE_DEVICE ? 54 : 88;
         const palette = Math.random() < 0.76
           ? [[255, 248, 215], [255, 214, 122], [242, 168, 56]]
           : [[255, 246, 250], [255, 198, 224], [250, 220, 148]];
@@ -1508,14 +1572,15 @@
             trail: [{ x: cx, y: cy }],
             vx: Math.cos(ang) * spd,
             vy: Math.sin(ang) * spd,
-            life: rand(1.5, 2.35),
+            life: rand(1.45, 2.2),
             age: 0,
             col,
-            size: rand(1.25, 2.4)
+            size: rand(1.25, 2.35)
           });
         }
         fireworks.push({ cx, cy, age: 0, sparks });
         playFireworkSfx();
+        return true;
       }
 
       const penSparks = [];
@@ -1692,87 +1757,145 @@
         fx.restore();
       }
 
-      // 终幕金色书法手写：严格位于雪山之上的干净深空留白区！（解决图1文字压山痛点！）
+      // 离屏缓存：写完后的金色书法文字与中央文字只栅格化一次，彻底消除每帧 shadowBlur 卡顿！
+      let titleCache = null, titleCacheKey = "";
+      let centerCache = null, centerCacheKey = "";
+
+      function getTitleCache(fontMain, fontSub, anchorX, y1, y2) {
+        const key = `${W}|${H}|${DPR}|${Math.round(fontMain)}`;
+        if (titleCache && titleCacheKey === key) return titleCache;
+        const c = document.createElement("canvas");
+        c.width = Math.floor(W * DPR);
+        c.height = Math.floor(H * DPR);
+        const g = c.getContext("2d");
+        g.setTransform(DPR, 0, 0, DPR, 0, 0);
+        const paint = (text, sz, cx, cy) => {
+          g.save();
+          g.font = `italic 400 ${sz}px "Great Vibes", "Snell Roundhand", "Zapfino", "Edwardian Script ITC", "Cormorant Garamond", "Georgia", cursive, serif`;
+          g.textAlign = "center";
+          g.textBaseline = "middle";
+          const grad = g.createLinearGradient(0, cy - sz * 0.5, 0, cy + sz * 0.5);
+          grad.addColorStop(0.0, "#fffef6");
+          grad.addColorStop(0.48, "#fae2a5");
+          grad.addColorStop(1.0, "#d29c42");
+          g.shadowColor = "rgba(250, 212, 128, 0.55)";
+          g.shadowBlur = 14;
+          g.fillStyle = grad;
+          g.fillText(text, cx, cy);
+          g.restore();
+        };
+        paint("Merry Christmas", fontMain, anchorX, y1);
+        paint("For My Dear Ting", fontSub, anchorX, y2);
+        titleCache = c;
+        titleCacheKey = key;
+        return c;
+      }
+
+      function getCenterTextCache(sFont) {
+        const key = `${Math.round(sFont)}|${DPR}`;
+        if (centerCache && centerCacheKey === key) return centerCache;
+        const cw = Math.ceil(sFont * 11);
+        const ch = Math.ceil(sFont * 2.4);
+        const c = document.createElement("canvas");
+        c.width = Math.floor(cw * DPR);
+        c.height = Math.floor(ch * DPR);
+        const g = c.getContext("2d");
+        g.setTransform(DPR, 0, 0, DPR, 0, 0);
+        g.font = `italic 400 ${sFont}px "Great Vibes", "Snell Roundhand", "Zapfino", "Edwardian Script ITC", "Cormorant Garamond", "Georgia", cursive, serif`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        const grad = g.createLinearGradient(0, ch * 0.5 - sFont * 0.5, 0, ch * 0.5 + sFont * 0.5);
+        grad.addColorStop(0, "#ffffff");
+        grad.addColorStop(0.5, "#fff2c9");
+        grad.addColorStop(1, "#e5b052");
+        g.shadowColor = "rgba(255, 215, 130, 0.9)";
+        g.shadowBlur = 20;
+        g.fillStyle = grad;
+        g.fillText("For My Dear Ting", cw * 0.5, ch * 0.5);
+        centerCache = { canvas: c, w: cw, h: ch };
+        centerCacheKey = key;
+        return centerCache;
+      }
+
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => { titleCache = null; centerCache = null; }).catch(() => {});
+      }
+
+      // 终幕金色书法手写：严格位于雪山之上的干净深空留白区（完成后自动走零开销离屏贴图！）
       let lastPenEmit = 0;
       function drawHighSkyCalligraphy(writeT, nowSec, morphLevel) {
         if (writeT <= 0) return;
         const p1 = clamp(writeT / 1.45, 0, 1);
         const p2 = clamp((writeT - 1.25) / 1.55, 0, 1);
 
-        const line1 = "Merry Christmas";
-        const line2 = "For My Dear Ting";
-
-        // 桌面端上提至左上纯黑星空留白处（y = 0.165，远高于 0.36 处的雪山峰！）；
-        // 手机端位于顶部纯黑星空（y = 0.085）
         const fontMain = isPortrait ? Math.min(44, W * 0.108) : Math.min(58, W * 0.044);
         const fontSub  = isPortrait ? Math.min(31, W * 0.076) : Math.min(40, W * 0.030);
         const anchorX  = isPortrait ? W * 0.5 : W * 0.21;
         const y1       = isPortrait ? H * 0.088 : H * 0.165;
         const y2       = y1 + fontMain * (isPortrait ? 0.90 : 1.02);
 
-        // 当长按变身巨型3D爱心时，顶部标题柔和淡出，改为巨型爱心正中央浮现「For My Dear Ting」
         const topAlpha = 1.0 - clamp(morphLevel * 1.4, 0, 1);
+        if (topAlpha > 0.01) {
+          if (p1 >= 1 && p2 >= 1) {
+            // 书写完毕：直接整图贴屏，移动端 0 shadowBlur 零卡顿！
+            const cache = getTitleCache(fontMain, fontSub, anchorX, y1, y2);
+            fx.save();
+            fx.globalAlpha = topAlpha;
+            fx.drawImage(cache, 0, 0, W, H);
+            fx.restore();
+          } else {
+            const drawRevealedLine = (text, fontSize, cx, cy, progress) => {
+              if (progress <= 0.005) return;
+              fx.save();
+              fx.globalAlpha = topAlpha;
+              fx.font = `italic 400 ${fontSize}px "Great Vibes", "Snell Roundhand", "Zapfino", "Edwardian Script ITC", "Cormorant Garamond", "Georgia", cursive, serif`;
+              fx.textAlign = "center";
+              fx.textBaseline = "middle";
+              const metrics = fx.measureText(text);
+              const totalW = metrics.width + fontSize * 0.6;
+              const left = cx - totalW * 0.5;
+              const revealX = left + totalW * easeInOutCubic(progress);
 
-        const drawRevealedLine = (text, fontSize, cx, cy, progress, alphaMult) => {
-          if (progress <= 0.005 || alphaMult <= 0.01) return;
-          fx.save();
-          fx.globalAlpha = alphaMult;
-          fx.font = `italic 400 ${fontSize}px "Great Vibes", "Snell Roundhand", "Zapfino", "Edwardian Script ITC", "Cormorant Garamond", "Georgia", cursive, serif`;
-          fx.textAlign = "center";
-          fx.textBaseline = "middle";
-          const metrics = fx.measureText(text);
-          const totalW = metrics.width + fontSize * 0.6;
-          const left = cx - totalW * 0.5;
-          const revealX = left + totalW * easeInOutCubic(progress);
+              fx.save();
+              fx.beginPath();
+              fx.rect(left - 24, cy - fontSize, revealX - (left - 24), fontSize * 2);
+              fx.clip();
 
-          fx.save();
-          fx.beginPath();
-          fx.rect(left - 24, cy - fontSize, revealX - (left - 24), fontSize * 2);
-          fx.clip();
+              const grad = fx.createLinearGradient(0, cy - fontSize * 0.5, 0, cy + fontSize * 0.5);
+              grad.addColorStop(0.0, "#fffef6");
+              grad.addColorStop(0.48, "#fae2a5");
+              grad.addColorStop(1.0, "#d29c42");
 
-          const grad = fx.createLinearGradient(0, cy - fontSize * 0.5, 0, cy + fontSize * 0.5);
-          grad.addColorStop(0.0, "#fffef6");
-          grad.addColorStop(0.48, "#fae2a5");
-          grad.addColorStop(1.0, "#d29c42");
+              fx.shadowColor = "rgba(250, 212, 128, 0.55)";
+              fx.shadowBlur = 12;
+              fx.fillStyle = grad;
+              fx.fillText(text, cx, cy);
+              fx.restore();
 
-          fx.shadowColor = "rgba(250, 212, 128, 0.55)";
-          fx.shadowBlur = 14;
-          fx.fillStyle = grad;
-          fx.fillText(text, cx, cy);
-          fx.restore();
-
-          if (progress > 0.02 && progress < 0.99 && alphaMult > 0.5) {
-            const nibY = cy + Math.sin(progress * Math.PI * 7) * (fontSize * 0.11);
-            drawDelicateFlare(revealX, nibY, 0.36, 0.92, false);
-            if (nowSec - lastPenEmit > 0.028) {
-              emitPenSpark(revealX, nibY, false);
-              lastPenEmit = nowSec;
-            }
+              if (progress > 0.02 && progress < 0.99 && topAlpha > 0.5) {
+                const nibY = cy + Math.sin(progress * Math.PI * 7) * (fontSize * 0.11);
+                drawDelicateFlare(revealX, nibY, 0.36, 0.92, false);
+                if (nowSec - lastPenEmit > 0.032) {
+                  emitPenSpark(revealX, nibY, false);
+                  lastPenEmit = nowSec;
+                }
+              }
+              fx.restore();
+            };
+            drawRevealedLine("Merry Christmas", fontMain, anchorX, y1, p1);
+            drawRevealedLine("For My Dear Ting", fontSub, anchorX, y2, p2);
           }
-          fx.restore();
-        };
+        }
 
-        drawRevealedLine(line1, fontMain, anchorX, y1, p1, topAlpha);
-        drawRevealedLine(line2, fontSub, anchorX, y2, p2, topAlpha);
-
-        // 长按聚成巨型 3D 圣诞星时，星辉中央温柔亮起「For My Dear Ting」
+        // 长按聚成巨型 3D 圣诞星时，星辉中央温柔亮起「For My Dear Ting」（走离屏缓存）
         const starTextA = clamp((morphLevel - 0.55) / 0.45, 0, 1);
         if (starTextA > 0.01) {
           const starCenter = project3DToScreen(0, 0.56, 0);
           const sFont = isPortrait ? Math.min(34, W * 0.085) : Math.min(50, W * 0.038);
+          const cc = getCenterTextCache(sFont);
           fx.save();
           fx.globalAlpha = easeOutCubic(starTextA);
-          fx.font = `italic 400 ${sFont}px "Great Vibes", "Snell Roundhand", "Zapfino", "Edwardian Script ITC", "Cormorant Garamond", "Georgia", cursive, serif`;
-          fx.textAlign = "center";
-          fx.textBaseline = "middle";
-          const g = fx.createLinearGradient(0, starCenter.y - sFont * 0.5, 0, starCenter.y + sFont * 0.5);
-          g.addColorStop(0, "#ffffff");
-          g.addColorStop(0.5, "#fff2c9");
-          g.addColorStop(1, "#e5b052");
-          fx.shadowColor = "rgba(255, 215, 130, 0.9)";
-          fx.shadowBlur = 22;
-          fx.fillStyle = g;
-          fx.fillText("For My Dear Ting", starCenter.x, starCenter.y);
+          fx.drawImage(cc.canvas, starCenter.x - cc.w * 0.5, starCenter.y - cc.h * 0.5, cc.w, cc.h);
           fx.restore();
         }
       }
@@ -1950,7 +2073,7 @@
         dragging = false;
         const playSec = (performance.now() - playStartMs) / 1000;
         if (!wasHoldingStar && playSec > 6.5 && movedDist < 14 && performance.now() - downMs < 320) {
-          spawnWillowFirework(x, y);
+          spawnWillowFirework(x, y, true);
         }
       }
 
@@ -1975,7 +2098,10 @@
         updateBgSource();
         W = window.innerWidth;
         H = window.innerHeight;
-        DPR = Math.min(window.devicePixelRatio || 1, 2);
+        // 移动端限制 DPR 为 1.5（3x 屏像素量立减 44%+，视觉依然锐利且微信丝滑满帧）
+        DPR = Math.min(window.devicePixelRatio || 1, IS_MOBILE_DEVICE ? 1.5 : 2);
+        titleCache = null;
+        centerCache = null;
 
         glCanvas.width = Math.floor(W * DPR);
         glCanvas.height = Math.floor(H * DPR);
@@ -1990,24 +2116,30 @@
       resize();
 
       // ============================================================
-      // WebGL 绘制封装
+      // WebGL 绘制封装（全缓存句柄 + 极光 Scissor 裁剪 + 移动端精简倒影）
       // ============================================================
       function drawGLAurora(t, alpha) {
         if (!gl || alpha <= 0.002) return;
         gl.useProgram(auroraProg);
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-        const loc = gl.getAttribLocation(auroraProg, "aPos");
-        gl.enableVertexAttribArray(loc);
-        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        gl.enableVertexAttribArray(auroraLoc.aPos);
+        gl.vertexAttribPointer(auroraLoc.aPos, 2, gl.FLOAT, false, 0, 0);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, isPortrait ? ridgeTexMobile : ridgeTexDesktop);
-        gl.uniform1i(gl.getUniformLocation(auroraProg, "uRidgeTex"), 0);
-        gl.uniform1f(gl.getUniformLocation(auroraProg, "uTime"), t);
-        gl.uniform1f(gl.getUniformLocation(auroraProg, "uAlpha"), alpha);
-        gl.uniform1f(gl.getUniformLocation(auroraProg, "uPortrait"), isPortrait ? 1.0 : 0.0);
-        gl.uniform2f(gl.getUniformLocation(auroraProg, "uImgUvScale"), imgUvScaleX, imgUvScaleY);
+        gl.uniform1i(auroraLoc.uRidgeTex, 0);
+        gl.uniform1f(auroraLoc.uTime, t);
+        gl.uniform1f(auroraLoc.uAlpha, alpha);
+        gl.uniform1f(auroraLoc.uPortrait, isPortrait ? 1.0 : 0.0);
+        gl.uniform1f(auroraLoc.uLowPower, IS_MOBILE_DEVICE ? 1.0 : 0.0);
+        gl.uniform2f(auroraLoc.uImgUvScale, imgUvScaleX, imgUvScaleY);
+
+        // 仅渲染上半屏天空区域，跳过底部 40% 山体与湖面像素片元计算
+        const cutY = Math.floor(glCanvas.height * 0.40);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, cutY, glCanvas.width, glCanvas.height - cutY);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disable(gl.SCISSOR_TEST);
       }
 
       function drawGLVortex(t, alpha, collapse) {
@@ -2015,20 +2147,18 @@
         gl.useProgram(vortexProg);
         gl.bindBuffer(gl.ARRAY_BUFFER, vortexBuf);
         const stride = 7 * 4;
-        const lV = gl.getAttribLocation(vortexProg, "aVortex");
-        const lC = gl.getAttribLocation(vortexProg, "aColor");
-        gl.enableVertexAttribArray(lV);
-        gl.vertexAttribPointer(lV, 4, gl.FLOAT, false, stride, 0);
-        gl.enableVertexAttribArray(lC);
-        gl.vertexAttribPointer(lC, 3, gl.FLOAT, false, stride, 4 * 4);
+        gl.enableVertexAttribArray(vortexLoc.aVortex);
+        gl.vertexAttribPointer(vortexLoc.aVortex, 4, gl.FLOAT, false, stride, 0);
+        gl.enableVertexAttribArray(vortexLoc.aColor);
+        gl.vertexAttribPointer(vortexLoc.aColor, 3, gl.FLOAT, false, stride, 4 * 4);
 
-        gl.uniform1f(gl.getUniformLocation(vortexProg, "uTime"), t);
-        gl.uniform1f(gl.getUniformLocation(vortexProg, "uAlpha"), alpha);
-        gl.uniform1f(gl.getUniformLocation(vortexProg, "uCollapse"), collapse);
-        gl.uniform1f(gl.getUniformLocation(vortexProg, "uAspect"), W / H);
-        gl.uniform1f(gl.getUniformLocation(vortexProg, "uDpr"), DPR);
+        gl.uniform1f(vortexLoc.uTime, t);
+        gl.uniform1f(vortexLoc.uAlpha, alpha);
+        gl.uniform1f(vortexLoc.uCollapse, collapse);
+        gl.uniform1f(vortexLoc.uAspect, W / H);
+        gl.uniform1f(vortexLoc.uDpr, DPR);
         const lakeCenterNdcY = 1.0 - (SHORE_Y_NORM + 0.135) * 2.0;
-        gl.uniform1f(gl.getUniformLocation(vortexProg, "uCenterY"), lakeCenterNdcY);
+        gl.uniform1f(vortexLoc.uCenterY, lakeCenterNdcY);
         gl.drawArrays(gl.POINTS, 0, vortexVertexCount);
       }
 
@@ -2038,43 +2168,39 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, treeBuf);
         const stride = 13 * 4;
 
-        const lTP = gl.getAttribLocation(treeProg, "aTreePos");
-        const lSP = gl.getAttribLocation(treeProg, "aStarPos");
-        const lM  = gl.getAttribLocation(treeProg, "aMeta");
-        const lC  = gl.getAttribLocation(treeProg, "aColor");
-
-        gl.enableVertexAttribArray(lTP);
-        gl.vertexAttribPointer(lTP, 3, gl.FLOAT, false, stride, 0);
-        gl.enableVertexAttribArray(lSP);
-        gl.vertexAttribPointer(lSP, 3, gl.FLOAT, false, stride, 3 * 4);
-        gl.enableVertexAttribArray(lM);
-        gl.vertexAttribPointer(lM, 4, gl.FLOAT, false, stride, 6 * 4);
-        gl.enableVertexAttribArray(lC);
-        gl.vertexAttribPointer(lC, 3, gl.FLOAT, false, stride, 10 * 4);
+        gl.enableVertexAttribArray(treeLoc.aTreePos);
+        gl.vertexAttribPointer(treeLoc.aTreePos, 3, gl.FLOAT, false, stride, 0);
+        gl.enableVertexAttribArray(treeLoc.aStarPos);
+        gl.vertexAttribPointer(treeLoc.aStarPos, 3, gl.FLOAT, false, stride, 3 * 4);
+        gl.enableVertexAttribArray(treeLoc.aMeta);
+        gl.vertexAttribPointer(treeLoc.aMeta, 4, gl.FLOAT, false, stride, 6 * 4);
+        gl.enableVertexAttribArray(treeLoc.aColor);
+        gl.vertexAttribPointer(treeLoc.aColor, 3, gl.FLOAT, false, stride, 10 * 4);
 
         const baseNdcY  = 1.0 - (SHORE_Y_NORM - 0.028) * 2.0;
         const shoreNdcY = 1.0 - (SHORE_Y_NORM + 0.010) * 2.0;
         const treeScale = isPortrait ? 1.16 : 1.50;
 
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uTime"), params.t);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uScanY"), params.scanY);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uSpireT"), params.spireT);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uApexStarA"), params.apexStarA);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uMorph"), params.morph);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uTreeAlpha"), params.alpha);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uRotY"), rotY);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uRotX"), rotX);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uScale"), treeScale);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uBaseNdcY"), baseNdcY);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uShoreNdcY"), shoreNdcY);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uAspect"), W / H);
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uDpr"), DPR);
+        gl.uniform1f(treeLoc.uTime, params.t);
+        gl.uniform1f(treeLoc.uScanY, params.scanY);
+        gl.uniform1f(treeLoc.uSpireT, params.spireT);
+        gl.uniform1f(treeLoc.uApexStarA, params.apexStarA);
+        gl.uniform1f(treeLoc.uMorph, params.morph);
+        gl.uniform1f(treeLoc.uTreeAlpha, params.alpha);
+        gl.uniform1f(treeLoc.uRotY, rotY);
+        gl.uniform1f(treeLoc.uRotX, rotX);
+        gl.uniform1f(treeLoc.uScale, treeScale);
+        gl.uniform1f(treeLoc.uBaseNdcY, baseNdcY);
+        gl.uniform1f(treeLoc.uShoreNdcY, shoreNdcY);
+        gl.uniform1f(treeLoc.uAspect, W / H);
+        gl.uniform1f(treeLoc.uDpr, DPR);
 
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uMirror"), 0.0);
+        gl.uniform1f(treeLoc.uMirror, 0.0);
         gl.drawArrays(gl.POINTS, 0, treeVertexCount);
 
-        gl.uniform1f(gl.getUniformLocation(treeProg, "uMirror"), 1.0);
-        gl.drawArrays(gl.POINTS, 0, treeVertexCount);
+        // 移动端湖面倒影使用半数粒子（水波倒影观感几乎无差异，再省一半 GPU 顶点与填充开销）
+        gl.uniform1f(treeLoc.uMirror, 1.0);
+        gl.drawArrays(gl.POINTS, 0, IS_MOBILE_DEVICE ? Math.floor(treeVertexCount * 0.52) : treeVertexCount);
       }
 
       // ============================================================
@@ -2219,8 +2345,8 @@
 
           if (playSec >= nextAutoFw) {
             const sideX = (Math.floor(nextAutoFw) % 2 === 0 ? rand(0.75, 0.88) : rand(0.12, 0.25)) * W;
-            spawnWillowFirework(sideX, rand(0.14, 0.29) * H);
-            nextAutoFw = playSec + rand(2.2, 3.6);
+            spawnWillowFirework(sideX, rand(0.14, 0.29) * H, false);
+            nextAutoFw = playSec + (IS_MOBILE_DEVICE ? rand(3.0, 4.6) : rand(2.2, 3.6));
           }
 
           if (playSec >= 8.2 && !finaleBar.classList.contains("visible")) {
@@ -2272,7 +2398,7 @@
               sp.x += sp.vx * dt;
               sp.y += sp.vy * dt;
               sp.trail.push({ x: sp.x, y: sp.y });
-              if (sp.trail.length > 14) sp.trail.shift();
+              if (sp.trail.length > (IS_MOBILE_DEVICE ? 8 : 14)) sp.trail.shift();
 
               const fade = Math.pow(1 - sp.age / sp.life, 1.35);
               const flicker = 0.68 + 0.32 * Math.sin(tSec * 22 + sp.x);
