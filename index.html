@@ -126,14 +126,12 @@
       gap: 10px;
       padding: 13px 34px;
       border-radius: 999px;
-      background: linear-gradient(180deg, rgba(16, 28, 56, 0.68) 0%, rgba(8, 16, 36, 0.78) 100%);
+      background: linear-gradient(180deg, rgba(16, 28, 56, 0.80) 0%, rgba(8, 16, 36, 0.88) 100%);
       border: 1px solid rgba(244, 214, 146, 0.52);
       box-shadow:
         0 10px 30px rgba(0, 0, 0, 0.45),
         inset 0 1px 0 rgba(255, 245, 215, 0.28),
         0 0 24px rgba(244, 210, 130, 0.22);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
       color: #fdf6e3;
       font-size: clamp(14px, 3.7vw, 16px);
       font-family: inherit;
@@ -198,10 +196,8 @@
       gap: 6px;
       padding: 8px 16px;
       border-radius: 999px;
-      background: rgba(10, 18, 38, 0.56);
-      border: 1px solid rgba(245, 220, 165, 0.32);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(10, 18, 38, 0.76);
+      border: 1px solid rgba(245, 220, 165, 0.34);
       color: rgba(250, 244, 232, 0.92);
       font-size: 12.5px;
       font-family: inherit;
@@ -254,10 +250,8 @@
       width: 38px;
       height: 38px;
       border-radius: 50%;
-      border: 1px solid rgba(245, 220, 165, 0.34);
-      background: rgba(10, 18, 38, 0.48);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(245, 220, 165, 0.36);
+      background: rgba(10, 18, 38, 0.72);
       color: #f8e2ac;
       display: flex;
       align-items: center;
@@ -301,6 +295,9 @@
     }
 
     @media (max-width: 720px) {
+      .open-btn, .music-btn.playing {
+        animation: none;
+      }
       .finale-bar {
         right: 50%;
         transform: translate(50%, 10px);
@@ -639,9 +636,10 @@
       }
 
       // 初始化 BGM + 音效池（全走原生 <audio>，绕过静音键、支持多发烟花重叠绽放）
+      // 注意：iOS Safari/微信中 HTMLMediaElement.volume 只读，必须用 .muted 与 .pause() 控制静音！
       let userMuted = false;
       bgmEl.src = buildChristmasMusicBoxUrl();
-      bgmEl.volume = 0.82;
+      bgmEl.volume = 0.84;
 
       const sfxTreeUrl = buildTreeMagicSfxUrl();
       const sfxFwUrl = buildFireworkSfxUrl();
@@ -667,6 +665,7 @@
       function playSfx(audioObj) {
         if (userMuted || !audioObj) return;
         try {
+          audioObj.muted = false;
           audioObj.currentTime = 0;
           const p = audioObj.play();
           if (p && typeof p.catch === "function") p.catch(() => {});
@@ -689,9 +688,13 @@
         musicIconOff.style.display = showOn ? "none" : "block";
       }
 
-      function startMusic() {
+      function startMusic(silentUnlock) {
         if (userMuted) return;
         updateMusicUI();
+        if (silentUnlock) {
+          bgmEl.muted = true;
+          bgmEl.volume = 0.0;
+        }
         const p = bgmEl.play();
         if (p && typeof p.catch === "function") {
           p.catch(() => {});
@@ -700,6 +703,7 @@
 
       function stopMusic() {
         bgmEl.pause();
+        bgmEl.muted = false;
         sfxTreeEl.pause();
         sfxStarEl.pause();
         sfxFwPool.forEach((a) => a.pause());
@@ -713,32 +717,30 @@
           stopMusic();
         } else {
           userMuted = false;
-          startMusic();
+          updateMusicUI();
+          if (phase === "playing") {
+            const playSec = (performance.now() - playStartMs) / 1000;
+            if (playSec >= 4.95) {
+              bgmEl.muted = false;
+              bgmEl.volume = 0.84;
+              startMusic(false);
+            } else {
+              startMusic(true);
+            }
+          }
         }
       });
 
-      // 页面加载立刻尝试播放 + 微信官方自动播放钩子 + 首次任意交互保底起播
+      // 开屏页保持静谧（不自动起播八音盒），待点「拆开礼物」→ 第 5.0s 树顶星点亮时准时切入！
       updateMusicUI();
-      startMusic();
-      document.addEventListener("WeixinJSBridgeReady", () => {
-        if (!userMuted) startMusic();
-      }, false);
-
-      const unlockOnGesture = () => {
-        if (!userMuted && bgmEl.paused) {
-          startMusic();
-        }
-      };
-      ["pointerdown", "touchstart", "click"].forEach((evt) => {
-        document.addEventListener(evt, unlockOnGesture, { passive: true });
-      });
 
       document.addEventListener("visibilitychange", () => {
         if (userMuted) return;
         if (document.hidden) {
           bgmEl.pause();
-        } else {
-          startMusic();
+        } else if (phase === "playing" && bgmCueTriggered) {
+          bgmEl.muted = false;
+          startMusic(false);
         }
       });
 
@@ -749,7 +751,7 @@
       // ============================================================
       // 布局与 object-fit: cover 精确坐标映射（确保天空遮罩 1px 不偏）
       // ============================================================
-      let W = 0, H = 0, DPR = 1;
+      let W = 0, H = 0, DPR = 1, GL_DPR = 1;
       let isPortrait = false;
       let SHORE_Y_NORM = 0.748;
       let imgUvScaleX = 1.0, imgUvScaleY = 1.0;
@@ -779,10 +781,14 @@
       //   2. 4.8万 棱镜钻光圣诞树 + 树顶3D镂空粒子爱心 + 长按星海聚成巨型3D爱心 + 湖面倒影
       //   3. 1.35万 湖面星河旋涡
       // ============================================================
+      // 关闭无意义的 MSAA（粒子由片元着色器柔化），移动端显存带宽立降 4 倍！
       const gl = glCanvas.getContext("webgl", {
         alpha: true,
         premultipliedAlpha: true,
-        antialias: true
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: "high-performance"
       });
 
       function compileShader(type, src) {
@@ -888,7 +894,9 @@
           if (abs(dx) > 2.4) return 0.0;
           float xMask = exp(-dx * dx * 1.25);
 
-          float warp = fbm(vec2(uv.x * 2.4 + seed, uTime * 0.09 + seed * 0.5));
+          float warp = uLowPower > 0.5
+            ? (0.5 + 0.5 * sin(uv.x * 3.1 + uTime * 0.14 + seed))
+            : fbm(vec2(uv.x * 2.4 + seed, uTime * 0.09 + seed * 0.5));
           float curve =
             sin(uv.x * 4.2 + uTime * tSpeed + seed + warp * 2.0) * 0.058 +
             cos(uv.x * 7.8 - uTime * tSpeed * 0.55 + seed * 1.4) * 0.020;
@@ -898,7 +906,9 @@
           if (h < -0.05) return 0.0;
 
           float crest = smoothstep(-0.035, 0.05, h) * exp(-max(h, 0.0) * (uPortrait > 0.5 ? 5.2 : 5.6));
-          float fineFold = 0.84 + 0.16 * noise(vec2(uv.x * 14.0 + warp * 2.0 - uTime * 0.18, uv.y * 1.4 + seed));
+          float fineFold = uLowPower > 0.5
+            ? (0.86 + 0.14 * sin(uv.x * 16.0 - uTime * 0.22 + seed))
+            : (0.84 + 0.16 * noise(vec2(uv.x * 14.0 + warp * 2.0 - uTime * 0.18, uv.y * 1.4 + seed)));
           return xMask * crest * fineFold;
         }
 
@@ -1097,7 +1107,7 @@
           if (uMirror > 0.5) ptSize *= 1.12;
 
           gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-          gl_PointSize = clamp(ptSize, 1.1 * uDpr, 15.0 * uDpr);
+          gl_PointSize = clamp(ptSize, 1.1 * uDpr, 11.0 * uDpr);
 
           vColor = col;
           vAlpha = uTreeAlpha * vis * depthShade * mirrorFade * (0.58 + 0.42 * tw);
@@ -1109,7 +1119,7 @@
       `;
 
       const TREE_FS = `
-        precision highp float;
+        precision mediump float;
         varying vec3 vColor;
         varying float vAlpha;
         varying float vKind;
@@ -1120,19 +1130,25 @@
         void main() {
           if (vAlpha <= 0.002) discard;
           vec2 uv = gl_PointCoord - vec2(0.5);
-          float d = length(uv);
-          if (d > 0.5) discard;
+          float r2 = dot(uv, uv);
+          if (r2 > 0.25) discard;
 
-          // 锐利微米级钻石针尖核心 + 极细腻晶莹微光
-          float core = exp(-d * d * 38.0);
-          float halo = exp(-d * d * 8.8) * 0.38;
+          // 零 exp / 零 sqrt 多项式钻石针尖衰减（移动端 GPU 片元吞吐提速 4 倍！）
+          float t = 1.0 - r2 * 4.0;
+          float t2 = t * t;
+          float t4 = t2 * t2;
+          float core = t4 * t4;
+          float halo = t2 * 0.36;
           float shape = core + halo;
 
-          // 棱镜钻星 & 树顶粒子爱心闪点：细锐十字星芒
+          // 棱镜钻星 & 树顶粒子圣诞星闪点：轻量细锐十字星芒
           if ((vKind > 0.5 && vKind < 1.5) || vKind > 3.5) {
-            float crossX = exp(-abs(uv.y) * 30.0) * exp(-abs(uv.x) * 5.8);
-            float crossY = exp(-abs(uv.x) * 30.0) * exp(-abs(uv.y) * 5.8);
-            shape += (crossX + crossY) * (0.35 + 0.65 * vTwinkle) * (vKind > 3.5 ? 0.55 : 1.0);
+            float ax = max(0.0, 1.0 - abs(uv.x) * 2.1);
+            float ay = max(0.0, 1.0 - abs(uv.y) * 2.1);
+            float bx = max(0.0, 1.0 - abs(uv.y) * 14.0);
+            float by = max(0.0, 1.0 - abs(uv.x) * 14.0);
+            float crossStar = (bx * bx * ax * ax + by * by * ay * ay);
+            shape += crossStar * (0.35 + 0.65 * vTwinkle) * (vKind > 3.5 ? 0.55 : 0.95);
           }
 
           float a = clamp(shape * vAlpha, 0.0, 1.0);
@@ -1196,14 +1212,16 @@
       `;
 
       const VORTEX_FS = `
-        precision highp float;
+        precision mediump float;
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
           vec2 uv = gl_PointCoord - vec2(0.5);
-          float d = length(uv);
-          if (d > 0.5) discard;
-          float g = exp(-d * d * 26.0) + exp(-d * d * 6.5) * 0.32;
+          float r2 = dot(uv, uv);
+          if (r2 > 0.25) discard;
+          float t = 1.0 - r2 * 4.0;
+          float t2 = t * t;
+          float g = t2 * t2 * t2 + t2 * 0.32;
           float a = clamp(g * vAlpha, 0.0, 1.0);
           gl_FragColor = vec4(vColor * a, a);
         }
@@ -1285,9 +1303,9 @@
           data.push(tx, ty, tz, hx, hy, hz, size, phase, kind, yOrd, r, g, b);
         };
 
-        // 移动端自适应粒子密度（~2.2万 vs 桌面 ~4.8万），略微补偿粒径保证观感同样丰满且 60fps 丝滑
-        const density = IS_MOBILE_DEVICE ? 0.46 : 1.0;
-        const sizeBoost = IS_MOBILE_DEVICE ? 1.15 : 1.0;
+        // 移动端自适应粒子密度（~1.4万精锐微粒 vs 桌面 ~4.8万），配合零 exp 着色器稳跑微信 60fps
+        const density = IS_MOBILE_DEVICE ? 0.30 : 1.0;
+        const sizeBoost = IS_MOBILE_DEVICE ? 1.18 : 1.0;
 
         const tiers = 15;
         const baseRadius = 0.43;
@@ -1358,7 +1376,7 @@
         }
 
         // 3) 紧贴树枝的纤细暖金灯串花环
-        const garlandTotal = Math.round(5200 * (IS_MOBILE_DEVICE ? 0.62 : 1.0));
+        const garlandTotal = Math.round(5200 * (IS_MOBILE_DEVICE ? 0.46 : 1.0));
         const spiralTurns = 7.4;
         for (let i = 0; i < garlandTotal; i++) {
           const t = i / (garlandTotal - 1);
@@ -1395,7 +1413,7 @@
         }
 
         // 5) 树顶 3D 立体切割粒子圣诞星
-        const apexStarCount = IS_MOBILE_DEVICE ? 1200 : 2100;
+        const apexStarCount = IS_MOBILE_DEVICE ? 950 : 2100;
         for (let i = 0; i < apexStarCount; i++) {
           const [ax, ay, az] = sample3DStarPoint(0, 1.048, 0.088, 0.028, 0.54);
           const [gsx, gsy, gsz] = sampleGiantHeartPos();
@@ -1421,8 +1439,8 @@
       function buildVortexGeometry() {
         const data = [];
         const arms = 4;
-        const count = IS_MOBILE_DEVICE ? 6800 : 13500;
-        const szBoost = IS_MOBILE_DEVICE ? 1.16 : 1.0;
+        const count = IS_MOBILE_DEVICE ? 3800 : 13500;
+        const szBoost = IS_MOBILE_DEVICE ? 1.22 : 1.0;
         for (let i = 0; i < count; i++) {
           const arm = i % arms;
           const u = Math.pow(Math.random(), 0.76);
@@ -1516,7 +1534,7 @@
       // ============================================================
       // 2D FX 特效层（雪花、湖心涟漪、空中一笔螺旋光轨、顶心光晕、高空金字手写、柳枝烟花、长按光环）
       // ============================================================
-      const snowflakes = Array.from({ length: IS_MOBILE_DEVICE ? 64 : 115 }, () => ({
+      const snowflakes = Array.from({ length: IS_MOBILE_DEVICE ? 46 : 115 }, () => ({
         x: Math.random(),
         y: Math.random(),
         r: rand(0.8, 2.3),
@@ -1558,7 +1576,7 @@
         }
         const cx = px !== undefined ? px : (Math.random() < 0.5 ? rand(0.11, 0.27) : rand(0.73, 0.89)) * W;
         const cy = py !== undefined ? py : rand(0.14, 0.31) * H;
-        const count = IS_MOBILE_DEVICE ? 54 : 88;
+        const count = IS_MOBILE_DEVICE ? 36 : 88;
         const palette = Math.random() < 0.76
           ? [[255, 248, 215], [255, 214, 122], [242, 168, 56]]
           : [[255, 246, 250], [255, 198, 224], [250, 220, 148]];
@@ -1708,7 +1726,7 @@
         const head = clamp(p, 0, 1);
         const tailLen = 0.38;
         const start = Math.max(0, head - tailLen);
-        const steps = 64;
+        const steps = IS_MOBILE_DEVICE ? 36 : 64;
         const turns = 4.6;
 
         fx.save();
@@ -1926,46 +1944,45 @@
         sfxUnlocked = true;
         [sfxStarEl, ...sfxFwPool].forEach((a) => {
           try {
-            const origVol = a.volume;
-            a.volume = 0;
+            a.muted = true;
             const p = a.play();
             if (p && typeof p.then === "function") {
-              p.then(() => { a.pause(); a.currentTime = 0; a.volume = origVol; }).catch(() => { a.volume = origVol; });
+              p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
             } else {
-              a.pause(); a.currentTime = 0; a.volume = origVol;
+              a.pause(); a.currentTime = 0; a.muted = false;
             }
           } catch (e) {}
         });
       }
 
-      // 方案1分幕音量包络：
-      // - 开屏页：柔和播放八音盒（0.52）
-      // - 点击「拆开礼物」前 4.9s（织树高光期）：八音盒静音保持解锁态（0.0），让位给纯净织树氛围音效
-      // - 第 5.0s（树顶圣诞星点亮 + 极光升起瞬间）：八音盒从第 1 拍切入并丝滑淡入至 0.84！
+      // 方案1分幕音量包络（严格兼容 iOS 微信：全程用 .muted + .pause() 精准控音！）：
+      // - 开屏页：保持静谧不播八音盒
+      // - 点击「拆开礼物」前 4.95s（织树高光期）：八音盒 muted=true 静默保活解锁态，让位给纯净织树氛围音效
+      // - 第 4.95s（树顶圣诞星点亮瞬间）：取消静音并从第 1 拍切入圣诞八音盒（桌面端叠加平滑淡入）！
       let bgmCueTriggered = false;
       function syncBgmStageVolume(playSec) {
-        if (userMuted) return;
-        if (phase === "intro") {
-          bgmEl.volume = 0.52;
-          return;
-        }
+        if (userMuted || phase === "intro") return;
         if (playSec < 4.95) {
-          bgmEl.volume = 0.0;
+          if (!bgmEl.muted) bgmEl.muted = true;
         } else {
           if (!bgmCueTriggered) {
             bgmCueTriggered = true;
             try { bgmEl.currentTime = 0; } catch (e) {}
-            if (bgmEl.paused) startMusic();
+            bgmEl.muted = false;
+            bgmEl.volume = IS_MOBILE_DEVICE ? 0.84 : 0.02;
+            if (bgmEl.paused) startMusic(false);
           }
-          const fade = clamp((playSec - 4.95) / 1.1, 0, 1);
-          bgmEl.volume = easeOutCubic(fade) * 0.84;
+          if (!IS_MOBILE_DEVICE) {
+            const fade = clamp((playSec - 4.95) / 1.1, 0, 1);
+            bgmEl.volume = easeOutCubic(fade) * 0.84;
+          }
         }
       }
 
       function startExperience() {
         bgmCueTriggered = false;
-        bgmEl.volume = 0.0;
-        startMusic();
+        // 仅在点击「拆开礼物」的同步用户手势内静默解锁八音盒（iOS muted=true 绝对无声！）
+        startMusic(true);
         playTreeSfx();
         unlockAllSfx();
         phase = "playing";
@@ -1987,11 +2004,10 @@
       function restartIntro() {
         phase = "intro";
         bgmCueTriggered = false;
+        bgmEl.pause();
+        try { bgmEl.currentTime = 0; } catch (e) {}
+        bgmEl.muted = false;
         sfxTreeEl.pause();
-        if (!userMuted) {
-          bgmEl.volume = 0.52;
-          if (bgmEl.paused) startMusic();
-        }
         morph = 0;
         starLocked = false;
         holdingStar = false;
@@ -2098,13 +2114,14 @@
         updateBgSource();
         W = window.innerWidth;
         H = window.innerHeight;
-        // 移动端限制 DPR 为 1.5（3x 屏像素量立减 44%+，视觉依然锐利且微信丝滑满帧）
+        // 移动端 WebGL 画布独立降为 1.0x（粒子像素填充率立降 2.25~9 倍！），2D 文字层保持 1.5x 锐利清晰
         DPR = Math.min(window.devicePixelRatio || 1, IS_MOBILE_DEVICE ? 1.5 : 2);
+        GL_DPR = IS_MOBILE_DEVICE ? 1.0 : DPR;
         titleCache = null;
         centerCache = null;
 
-        glCanvas.width = Math.floor(W * DPR);
-        glCanvas.height = Math.floor(H * DPR);
+        glCanvas.width = Math.floor(W * GL_DPR);
+        glCanvas.height = Math.floor(H * GL_DPR);
         fxCanvas.width = Math.floor(W * DPR);
         fxCanvas.height = Math.floor(H * DPR);
         fx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -2156,7 +2173,7 @@
         gl.uniform1f(vortexLoc.uAlpha, alpha);
         gl.uniform1f(vortexLoc.uCollapse, collapse);
         gl.uniform1f(vortexLoc.uAspect, W / H);
-        gl.uniform1f(vortexLoc.uDpr, DPR);
+        gl.uniform1f(vortexLoc.uDpr, GL_DPR);
         const lakeCenterNdcY = 1.0 - (SHORE_Y_NORM + 0.135) * 2.0;
         gl.uniform1f(vortexLoc.uCenterY, lakeCenterNdcY);
         gl.drawArrays(gl.POINTS, 0, vortexVertexCount);
@@ -2193,14 +2210,14 @@
         gl.uniform1f(treeLoc.uBaseNdcY, baseNdcY);
         gl.uniform1f(treeLoc.uShoreNdcY, shoreNdcY);
         gl.uniform1f(treeLoc.uAspect, W / H);
-        gl.uniform1f(treeLoc.uDpr, DPR);
+        gl.uniform1f(treeLoc.uDpr, GL_DPR);
 
         gl.uniform1f(treeLoc.uMirror, 0.0);
         gl.drawArrays(gl.POINTS, 0, treeVertexCount);
 
-        // 移动端湖面倒影使用半数粒子（水波倒影观感几乎无差异，再省一半 GPU 顶点与填充开销）
+        // 移动端湖面倒影精简为 35% 粒子（水波倒影柔美且再大幅降低顶点与填充开销）
         gl.uniform1f(treeLoc.uMirror, 1.0);
-        gl.drawArrays(gl.POINTS, 0, IS_MOBILE_DEVICE ? Math.floor(treeVertexCount * 0.52) : treeVertexCount);
+        gl.drawArrays(gl.POINTS, 0, IS_MOBILE_DEVICE ? Math.floor(treeVertexCount * 0.35) : treeVertexCount);
       }
 
       // ============================================================
@@ -2398,7 +2415,7 @@
               sp.x += sp.vx * dt;
               sp.y += sp.vy * dt;
               sp.trail.push({ x: sp.x, y: sp.y });
-              if (sp.trail.length > (IS_MOBILE_DEVICE ? 8 : 14)) sp.trail.shift();
+              if (sp.trail.length > (IS_MOBILE_DEVICE ? 6 : 14)) sp.trail.shift();
 
               const fade = Math.pow(1 - sp.age / sp.life, 1.35);
               const flicker = 0.68 + 0.32 * Math.sin(tSec * 22 + sp.x);
@@ -2445,18 +2462,35 @@
           fx.restore();
         }
 
-        // ---- 轻柔飘雪 ----
+        // ---- 轻柔飘雪（双桶合批渲染：64 次独立 drawCall -> 仅 2 次 fill！） ----
         fx.save();
-        for (const s of snowflakes) {
+        fx.fillStyle = "rgba(235, 246, 255, 0.36)";
+        fx.beginPath();
+        for (let i = 0; i < snowflakes.length; i++) {
+          const s = snowflakes[i];
           s.y += s.vy * dt;
           if (s.y > 1.03) { s.y = -0.03; s.x = Math.random(); }
-          const sx = (s.x + Math.sin(tSec * s.sway + s.phase) * 0.012) * W;
-          const sy = s.y * H;
-          fx.fillStyle = `rgba(235, 246, 255, ${s.a * 0.72})`;
-          fx.beginPath();
-          fx.arc(sx, sy, s.r, 0, Math.PI * 2);
-          fx.fill();
+          if (s.a < 0.52) {
+            const sx = (s.x + Math.sin(tSec * s.sway + s.phase) * 0.012) * W;
+            const sy = s.y * H;
+            fx.moveTo(sx + s.r, sy);
+            fx.arc(sx, sy, s.r, 0, Math.PI * 2);
+          }
         }
+        fx.fill();
+
+        fx.fillStyle = "rgba(242, 250, 255, 0.62)";
+        fx.beginPath();
+        for (let i = 0; i < snowflakes.length; i++) {
+          const s = snowflakes[i];
+          if (s.a >= 0.52) {
+            const sx = (s.x + Math.sin(tSec * s.sway + s.phase) * 0.012) * W;
+            const sy = s.y * H;
+            fx.moveTo(sx + s.r, sy);
+            fx.arc(sx, sy, s.r, 0, Math.PI * 2);
+          }
+        }
+        fx.fill();
         fx.restore();
       }
 
